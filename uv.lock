@@ -450,6 +450,9 @@ wheels = [
 name = "kronllm"
 version = "0.0.0"
 source = { editable = "." }
+dependencies = [
+    { name = "cryptography" },
+]
 
 [package.dev-dependencies]
 contract = [
@@ -464,6 +467,7 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "cryptography", specifier = ">=51.0.1,<52" }]
 
 [package.metadata.requires-dev]
 contract = [

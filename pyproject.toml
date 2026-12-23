@@ -13,7 +13,9 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Private :: Do Not Upload",
 ]
-dependencies = []
+dependencies = [
+    "cryptography>=51.0.1,<52",
+]
 
 [project.scripts]
 kronllm = "config.cli:main"
@@ -33,10 +35,10 @@ contract = [
 
 # Listas de permitidos: nada ajeno al producto entra en los paquetes.
 [tool.hatch.build.targets.wheel]
-packages = ["config", "gateway", "protocol", "providers"]
+packages = ["config", "core", "gateway", "protocol", "providers"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["config", "gateway", "protocol", "providers"]
+only-include = ["config", "core", "gateway", "protocol", "providers"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

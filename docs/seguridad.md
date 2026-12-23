@@ -42,7 +42,7 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 
 | ID | Amenaza | Control previsto | Etapa |
 |---|---|---|---|
-| A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila ([ADR-13](decisiones.md#adr-13)). Una credencial no se vuelve a mostrar | 0.1 |
+| A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila ([ADR-13](decisiones.md#adr-13)). Una credencial no se vuelve a mostrar. **Hecho** el [cifrado](../tests/test_core.py); falta usarlo | 0.1 |
 | A-02 | Fuga por registros, errores, trazas o depuración | Tipo «secreto» que no se imprime; error del proveedor traducido; prueba que siembra un secreto y lo busca en toda salida | 0.1 |
 | A-03 | Inyección SQL u omisión de la autenticación | Solo ORM en el camino de acceso; clave buscada en la instantánea por prefijo y hash comparado en tiempo constante; fuzzing de cabeceras | 0.1 |
 | A-04 | SSRF por la dirección de un proveedor | La fija un administrador. Sin redirecciones, IP resuelta y fijada en la conexión, metadatos de nube y enlace local siempre bloqueados. Redes privadas, solo si las autoriza el propietario de la instancia | 0.1 |

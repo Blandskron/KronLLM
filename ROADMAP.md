@@ -74,6 +74,7 @@ Los cumple **toda** etapa antes de cerrarse. Un fallo se arregla o se escribe co
 
 - **Objetivo observable:** una persona ajena levanta la imagen, registra Ollama u OpenAI, crea una clave y recibe una respuesta en streaming con el SDK de OpenAI.
 - **Depende de:** E0. **Riesgo:** construir de más; un alias tiene aquí un solo destino.
+- **Hecho:** T1-01 ([pruebas](tests/test_core.py)).
 
 | ID | Tarea | Depende | Criterios de aceptación | Pts |
 |---|---|---|---|---|
