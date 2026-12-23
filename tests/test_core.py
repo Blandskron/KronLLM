@@ -215,7 +215,9 @@ def test_any_changed_character_is_noticed(settings: Settings) -> None:
         assert VALUE not in str(error.value)
 
 
-@pytest.mark.parametrize("token", ["", "k1", "k1..", "k1.000000000000.AA", "k1.<b>.AAAA", "ñ.ñ.ñ"])
+@pytest.mark.parametrize(
+    "token", ["", "k1", "k1..", "k1.000000000000.AA", "k1.<b>." + "A" * 40, "ñ.ñ.ñ"]
+)
 def test_garbage_does_not_open(settings: Settings, token: str) -> None:
     with pytest.raises(CannotOpen) as error:
         cipher(master_key.create(settings)).open(token, PLACE)
