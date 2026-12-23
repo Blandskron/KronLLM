@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kronllm"
+version = "0.0.0"
+description = "Gateway de modelos de lenguaje autohospedable"
+requires-python = ">=3.14,<3.15"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+classifiers = [
+    "Programming Language :: Python :: 3.14",
+    "Private :: Do Not Upload",
+]
+dependencies = []
+
+[project.scripts]
+kronllm = "config.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=2,<3",
+    "pytest>=9.2,<10",
+    "ruff>=0.17.8,<0.18",
+]
+
+# Listas de permitidos: nada ajeno al producto entra en los paquetes.
+[tool.hatch.build.targets.wheel]
+packages = ["config"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["config"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests", "deploy"]
+addopts = ["--strict-markers", "--strict-config"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+include = ["*.py"]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["B", "DJ", "E", "F", "I", "PT", "RUF", "S", "SIM", "UP", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S108", "S603", "S607"]
+"deploy/**" = ["S603", "S607"]
+
+[tool.mypy]
+files = ["."]
+exclude = ["^dist/", "^build/"]
+mypy_path = ["tests", "deploy"]
+strict = true
