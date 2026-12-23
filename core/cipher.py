@@ -63,6 +63,10 @@ def _bound(key: MasterKey, purpose: Purpose, place: Place) -> bytes:
     return b"".join(len(part).to_bytes(4) + part for part in encoded)
 
 
+def _encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode()
+
+
 def _split(token: str) -> tuple[str, bytes]:
     match token.split("."):
         case [version, key_id, body] if version == VERSION and KEY_ID.fullmatch(key_id):
@@ -73,7 +77,8 @@ def _split(token: str) -> tuple[str, bytes]:
         data = base64.b64decode(body, altchars=b"-_", validate=True)
     except ValueError, binascii.Error:
         raise CannotOpen from None
-    if len(data) < NONCE + TAG:
+    # Base64 admite varias escrituras del mismo dato; aquí solo vale la que produce ``seal``.
+    if len(data) < NONCE + TAG or _encode(data) != body:
         raise CannotOpen
     return key_id, data
 
@@ -90,7 +95,7 @@ class Cipher:
         key, nonce = self._keyring.current, secrets.token_bytes(NONCE)
         bound = _bound(key, self._purpose, place)
         sealed = self._keys[key.id].encrypt(nonce, value.reveal().encode(), bound)
-        return f"{VERSION}.{key.id}.{base64.urlsafe_b64encode(nonce + sealed).decode()}"
+        return f"{VERSION}.{key.id}.{_encode(nonce + sealed)}"
 
     def open(self, token: str, place: Place) -> Secret[str]:
         key_id, data = _split(token)

@@ -208,8 +208,13 @@ def test_any_changed_character_is_noticed(settings: Settings) -> None:
     box = cipher(master_key.create(settings))
     token = box.seal(Secret(VALUE), PLACE)
 
-    for position, letter in enumerate(token):
-        changed = token[:position] + ("A" if letter != "A" else "B") + token[position + 1 :]
+    changes = [
+        token[:position] + letter + token[position + 1 :]
+        for position in range(len(token))
+        for letter in "ABCDabcd0189-_=."
+        if letter != token[position]
+    ]
+    for changed in changes:
         with pytest.raises(CannotOpen) as error:
             box.open(changed, PLACE)
         assert VALUE not in str(error.value)
