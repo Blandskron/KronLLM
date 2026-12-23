@@ -5,6 +5,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 ## Sin publicar
 
 - Configuración por entorno, clave maestra con rotación y cifrado de lo guardado. Ninguna función lo usa todavía.
+- Base de datos en SQLite o PostgreSQL, con una organización y un proyecto por defecto.
 
 ## 0.0.0 - 2026-12-23
 

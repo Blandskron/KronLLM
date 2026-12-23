@@ -48,6 +48,19 @@ def test_the_key_lives_in_the_data_folder(tmp_path: Path) -> None:
         {"KRONLLM_DATA_DIR": os.path.abspath("x"), "KRONLLM_MASTER_KEY_FILE": ""},
         {"KRONLLM_DATA_DIR": os.path.abspath("x"), "KRONLLM_MASTER_KEY": VALUE},
         {"KRONLLM_DATA_DIR": VALUE},
+        *(
+            {"KRONLLM_DATA_DIR": os.path.abspath("x"), "KRONLLM_DATABASE_URL": url}
+            for url in (
+                "",
+                f"mysql://u:{VALUE}@h/b",
+                f"postgresql://u:{VALUE}@h",
+                f"postgresql://u:{VALUE}@/b",
+                f"postgresql://u:{VALUE}@h:puerto/b",
+                f"postgresql://u:{VALUE}@h/b?options=-csearch_path",
+                f"postgresql://u:{VALUE}@h/b?sslmode",
+                f"postgresql://u:{VALUE}@h/b#x",
+            )
+        ),
     ],
 )
 def test_a_wrong_environment_stops_without_showing_values(environment: dict[str, str]) -> None:
@@ -55,6 +68,17 @@ def test_a_wrong_environment_stops_without_showing_values(environment: dict[str,
         load(environment)
 
     assert VALUE not in str(error.value)
+
+
+def test_the_database_address_is_taken_apart(tmp_path: Path) -> None:
+    url = "postgresql://ana:a%40b%2F@db.local/kron?sslmode=verify-full"
+    server = load({"KRONLLM_DATA_DIR": str(tmp_path), "KRONLLM_DATABASE_URL": url}).postgresql
+
+    assert server is not None
+    assert (server.host, server.port, server.name, server.user) == ("db.local", 5432, "kron", "ana")
+    assert server.password.reveal() == "a@b/"
+    assert server.options == {"sslmode": "verify-full"}
+    assert "a@b" not in repr(server)
 
 
 # --- Secretos

@@ -71,7 +71,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración y el cifrado, y `protocol`, `providers` y `gateway`, solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración y el cifrado, `tenancy`, con la organización y el proyecto, y `protocol`, `providers` y `gateway`, solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -95,6 +95,7 @@ Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre
 | Variable | Qué es |
 |---|---|
 | `KRONLLM_DATA_DIR` | Carpeta de datos, en ruta absoluta. Obligatoria |
+| `KRONLLM_DATABASE_URL` | `postgresql://usuario:clave@servidor:puerto/base`. Sin ella, SQLite en la carpeta de datos |
 | `KRONLLM_MASTER_KEY_FILE` | Clave maestra montada desde fuera. KronLLM la lee; no la crea ni la rota |
 
 ### Clave maestra
@@ -327,7 +328,7 @@ erDiagram
 
 | Entidad | Reglas esenciales |
 |---|---|
-| **Organization**, **Project** | Existe siempre una de cada por defecto. Toda fila de cliente lleva `organization`, no nula, desde la primera migración |
+| **Organization**, **Project** | Existe siempre una de cada por defecto. Toda fila de cliente lleva `organization`, no nula, desde la primera migración. Consultarla sin decir cuál es un error, también en producción ([código](../tenancy/scope.py)) |
 | **Application** | Identidad de servicio de un proyecto. No es una persona ni entra en la consola |
 | **ApiKey** | `kllm_<prefijo>_<secreto>`. Se enseña una vez; solo se guarda su hash. Alcances, alias permitidos, caducidad y límites. Rotar deja convivir dos durante un plazo |
 | **Provider** | De la instancia o de una organización. La dirección la fija un administrador, nunca una petición |

@@ -48,7 +48,7 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 | A-04 | SSRF por la dirección de un proveedor | La fija un administrador. Sin redirecciones, IP resuelta y fijada en la conexión, metadatos de nube y enlace local siempre bloqueados. Redes privadas, solo si las autoriza el propietario de la instancia | 0.1 |
 | A-05 | Destino, credencial o política en la petición | Lista cerrada de campos ([ADR-19](decisiones.md#adr-19)) | 0.1 |
 | A-06 | Interpretar dos veces el mismo cuerpo de forma distinta | Se analiza una vez y todo decide sobre el resultado. Solo `application/json`, sin claves repetidas | 0.1 |
-| A-07 | Leer o usar datos de otra organización | Consultas siempre acotadas; prueba de cruce que recorre todas las rutas con otra organización | 0.1 base, 0.4 completa |
+| A-07 | Leer o usar datos de otra organización | Consultas siempre acotadas; prueba de cruce que recorre todas las rutas con otra organización. **Hecho** lo primero ([pruebas](../tests/test_tenancy.py)); aún no hay rutas | 0.1 base, 0.4 completa |
 | A-08 | Usar un modelo no permitido mediante alias o fallback | Permiso comprobado en cada destino; `/v1/models` enseña lo mismo que se puede usar | 0.1 base, 0.3 completa |
 | A-09 | Gasto sin límite, por abuso o error | Límites de tamaño, tokens, ritmo y concurrencia; reserva previa; reintentos acotados | 0.3 y 0.4 |
 | A-10 | Falsear el consumo | Costo y tokens nunca se aceptan de la petición; el identificador de usuario es informativo | 0.1 |
