@@ -12,7 +12,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 | P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E1. Mientras, la marca `blandskron` |
 | P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub, hoy desactivados. `develop` ya existe | Cerrar T0-03 |
 | P-04 | Cuentas de prueba con tope de gasto en los proveedores | Cerrar T0-06 con respuestas grabadas; pruebas reales de E1 y E2 |
-| P-05 | Repositorio `blandskron/kronllm` en Docker Hub y autorización para publicar | Fin de E1 |
+| P-05 | Descripción del [repositorio de Docker Hub](https://hub.docker.com/r/blandskron/kronllm), que pide tu cuenta. La `0.0.0`, sin funciones, se publicó con tu autorización el 2026-12-23, desde `main` y a mano: con SBOM, sin firma | Publicar la 0.1 |
 
 ## ADR-01
 
