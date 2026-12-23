@@ -24,13 +24,19 @@ dev = [
     "pytest>=9.2,<10",
     "ruff>=0.17.8,<0.18",
 ]
+# Los SDK oficiales, solo como jueces en las pruebas: nunca en la imagen (ADR-05).
+contract = [
+    "anthropic>=2.25,<3",
+    "google-genai>=3.12,<4",
+    "openai>=3.76,<4",
+]
 
 # Listas de permitidos: nada ajeno al producto entra en los paquetes.
 [tool.hatch.build.targets.wheel]
-packages = ["config"]
+packages = ["config", "gateway", "protocol", "providers"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["config"]
+only-include = ["config", "gateway", "protocol", "providers"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
