@@ -1,0 +1,2 @@
+# Ejemplos copiados tal cual de cada proveedor: Git no toca sus bytes en ningún sistema.
+tests/published/** -text

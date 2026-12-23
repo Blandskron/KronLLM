@@ -4,14 +4,14 @@ Todas están en estado `PROPUESTA` hasta que su código exista, y son reversible
 
 ## Pendientes del propietario
 
-Ninguna impide empezar E0. Solo P-03 bloquea una de sus tareas, la T0-03.
+En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 | ID | Decisión | Hace falta para |
 |---|---|---|
 | P-01 | Confirmar Apache-2.0 ([ADR-18](#adr-18)) | Aceptar contribuciones |
 | P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E1. Mientras, la marca `blandskron` |
-| P-03 | Crear `develop`, proteger las ramas y activar los avisos privados de seguridad en GitHub, hoy desactivados | Primer pull request |
-| P-04 | Cuentas de prueba con tope de gasto en los proveedores | Pruebas reales de E1 y E2 |
+| P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub, hoy desactivados. `develop` ya existe | Cerrar T0-03 |
+| P-04 | Cuentas de prueba con tope de gasto en los proveedores | Cerrar T0-06 con respuestas grabadas; pruebas reales de E1 y E2 |
 | P-05 | Repositorio `blandskron/kronllm` en Docker Hub y autorización para publicar | Fin de E1 |
 
 ## ADR-01
@@ -69,10 +69,12 @@ Ninguna impide empezar E0. Solo P-03 bloquea una de sus tareas, la T0-03.
 **Modelo canónico propio, por bloques de contenido, con extensiones opacas.** Ni Chat Completions ni Responses son el formato interno.
 
 - **Porque** Chat Completions no expresa razonamiento firmado, citas ni puntos de caché. Con herramientas, Anthropic exige devolver los bloques de razonamiento intactos: perderlos rompe la conversación.
-- **Cómo:** mensajes formados por bloques tipados (texto, imagen, audio, llamada, resultado, razonamiento). Lo que solo entiende un proveedor viaja en `extensions["<proveedor>"]`, sin interpretar, y solo vuelve a ese proveedor.
-- **En la API compatible**, los bloques opacos se exponen en un campo adicional del mensaje. Un cliente que no lo devuelva sigue funcionando, con el razonamiento perdido y avisado.
+- **Cómo:** mensajes formados por bloques tipados (texto, imagen, audio, llamada, resultado, razonamiento). Lo que solo entiende un proveedor viaja en `extensions["<origen>"]`, sin interpretar, y solo vuelve a ese origen. Cada adaptador toma de ahí una **lista cerrada** de claves: el dato pasa por manos del cliente y no debe colar campos en la petición ([ADR-19](#adr-19)).
+- **En la API compatible**, van en un campo adicional del mensaje, `kronllm`, con una huella del texto visible: si la aplicación editó el mensaje, se descartan y se avisa. El SDK de OpenAI para Python lo devuelve intacto ([prueba](../tests/test_contract.py)); los de otros lenguajes, sin probar. Un cliente que no lo devuelva sigue funcionando, sin ese razonamiento.
 - **Descartado:** Responses como formato interno: aún es una especificación joven y muchos proveedores solo ofrecen su variante sin estado.
-- **Se valida en** T0-06 con tres protocolos distintos antes de escribir el primer adaptador definitivo.
+- **Validado en T0-06, en parte:** [tabla de pérdidas](arquitectura.md#modelo-canónico), con ejemplos publicados por los proveedores y los tipos de sus SDK. **Ningún modelo real ha aceptado aún una firma devuelta**: faltan cuentas de prueba (P-04).
+- **Cambiar de proveedor a mitad de un turno con herramientas** funciona, pero el modelo nuevo no ve el razonamiento anterior. Gemini exige una firma y se le envía la que Google documenta para historiales ajenos, y que desaconseja salvo necesidad.
+- **Por decidir en T2-06:** Google llama *legacy* a `generateContent` y recomienda su Interactions API, que guarda las conversaciones salvo `store: false`. Sus pasos parecen caber en estos bloques; es una lectura, no una prueba.
 
 ## ADR-07
 
@@ -98,6 +100,7 @@ Ninguna impide empezar E0. Solo P-03 bloquea una de sus tareas, la T0-03.
 - **Porque** repetir tras un tiempo agotado puede pagar dos veces la misma respuesta.
 - **Un solo sitio reintenta:** el núcleo. Los adaptadores no.
 - **Coste:** más errores visibles con proveedores lentos. El alias puede aceptarlo con un ajuste explícito.
+- **Un corte se dice dentro del stream.** El SDK de OpenAI da por buena una respuesta que termina sin `finish_reason` ([prueba](../tests/test_contract.py)): cerrar la conexión sin más escondería el fallo.
 
 ## ADR-10
 

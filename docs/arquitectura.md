@@ -1,6 +1,6 @@
 # Arquitectura
 
-Estado: `PROPUESTA`, salvo las reglas entre módulos, que ya se comprueban. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
+Estado: `PROPUESTA`, salvo las reglas entre módulos y el [modelo canónico](#modelo-canónico), que ya tienen código y pruebas. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
 
 ## Alcance
 
@@ -71,7 +71,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy es el único que existe. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `protocol`, `providers` y `gateway`, los tres últimos solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -159,6 +159,38 @@ Descartar un campo en silencio cambia resultados sin avisar; rechazarlo todo imp
 | Ajuste de estilo | `temperature`, `top_p`, `seed`, penalizaciones | Se omite y se avisa en `X-KronLLM-Dropped-Params` |
 
 Cada alias puede endurecerlo a «rechazar siempre».
+
+## Modelo canónico
+
+Un mensaje es una lista de bloques: texto, imagen, llamada, resultado, razonamiento, rechazo y opaco ([código](../protocol/model.py), [ADR-06](decisiones.md#adr-06)). Traducir devuelve siempre el resultado **y sus pérdidas**, con un efecto:
+
+| Efecto | Significa | Qué hará el núcleo |
+|---|---|---|
+| `contract` | No se cumplirá algo que la aplicación pidió | 400, o buscar otro despliegue |
+| `context` | El modelo verá menos que antes | Seguir y avisar |
+| `style` | Un ajuste se omite o se aproxima | Seguir y avisar |
+
+Ida y vuelta con el **mismo** proveedor: el turno del asistente vuelve igual que llegó, con sus firmas, también si vino por streaming y pasó por una aplicación que solo habla OpenAI ([pruebas](../tests/test_canonical.py)). Lo que se pierde al enviar:
+
+| Se pide | Chat Completions | Anthropic Messages | Gemini `generateContent` |
+|---|---|---|---|
+| Texto, herramientas, imagen incrustada | Igual | Igual | Igual |
+| Imagen por dirección | Igual | Igual | `contract`: solo documenta archivos subidos a Google |
+| Imagen en el resultado de una herramienta | `contract` | Igual | Igual |
+| Herramienta que falló (`is_error`) | `context` | Igual | Igual |
+| Instrucciones a mitad de la conversación | Igual | `contract` si el modelo no las admite | `contract` |
+| Una sola llamada a la vez | Igual | Igual | `contract` |
+| `strict` en una herramienta | Igual | Igual | `contract` |
+| `temperature`, `top_p` | Igual | `style`: retirados en la API `2026-10-21` | Igual |
+| `seed` | Igual | `style` | Igual |
+| Esfuerzo de razonamiento | Igual | `style` en `minimal` | `style` en `none` y `max` |
+| Ver el razonamiento | `style`; algunos compatibles lo enseñan | Resumen | Resumen |
+| Razonamiento de **otro** proveedor | `context` | `context` | `context` |
+| Límite de salida sin indicar | Igual | Obligatorio: lo pone el catálogo | Igual |
+
+Al recibir, se declaran como `context` las citas de Gemini y las herramientas que ejecuta el proveedor. Hacia Chat Completions no caben una imagen generada ni los finales `paused`, `failed` y `other`: son un error, no un `stop` falso.
+
+**Consumo.** Anthropic no suma la caché a la entrada y Gemini no suma el razonamiento a la salida. En el canónico, los totales incluyen sus partes; lo no informado es desconocido.
 
 ## Proveedores
 

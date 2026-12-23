@@ -1,6 +1,6 @@
 # Roadmap de KronLLM
 
-**Estado:** en E0, sin funciones todavía. **Siguiente:** T0-06. Sin fechas: no hay velocidad medida. Los puntos son Fibonacci relativos, **no horas ni compromisos**.
+**Estado:** en E0, sin funciones todavía. **Siguiente:** T0-05, en un equipo sin otra carga. Sin fechas: no hay velocidad medida. Los puntos son Fibonacci relativos, **no horas ni compromisos**.
 
 ## Orden
 
@@ -58,7 +58,7 @@ Los cumple **toda** etapa antes de cerrarse. Un fallo se arregla o se escribe co
 
 - **Objetivo observable:** un cambio que rompe tipos, dependencias o imagen no se puede fusionar.
 - **Riesgo:** alargarla. No incluye ninguna función.
-- **Hecho:** T0-01, T0-02 ([prueba](tests/test_architecture.py)), T0-04 ([imagen](tests/test_image.py), [control](deploy/check_image.py)) y T0-07 ([simulador](tests/upstream.py)). **A medias:** T0-03 tiene sus [flujos](.github/workflows/ci.yml), sin ejecutar aún en GitHub; faltan `develop` y las protecciones (P-03). **Pendiente:** T0-05 y T0-06.
+- **Hecho:** T0-01, T0-02 ([prueba](tests/test_architecture.py)), T0-04 ([imagen](tests/test_image.py), [control](deploy/check_image.py)) y T0-07 ([simulador](tests/upstream.py)). **A medias:** T0-03, con la [CI](.github/workflows/ci.yml) en marcha y sin proteger las ramas (P-03); y T0-06, con el [modelo](docs/arquitectura.md#modelo-canónico) probado con ejemplos publicados, no con respuestas grabadas (P-04). **Pendiente:** T0-05.
 
 | ID | Tarea | Depende | Criterios de aceptación | Pts |
 |---|---|---|---|---|
@@ -102,7 +102,7 @@ Los cumple **toda** etapa antes de cerrarse. Un fallo se arregla o se escribe co
 | T2-03 | Herramientas y JSON Schema | T2-01 | Llamadas en paralelo y en streaming; ida y vuelta completa por protocolo | 8 |
 | T2-04 | Imágenes de entrada | T2-01 | Solo datos incrustados o URL que descarga el proveedor: KronLLM no descarga | 3 |
 | T2-05 | Adaptador Anthropic | T2-03 | Messages nativo; bloques de razonamiento intactos; tokens de caché contados | 5 |
-| T2-06 | Adaptador Gemini | T2-03 | Igual conjunto de contrato que los demás | 5 |
+| T2-06 | Adaptador Gemini | T2-03 | Elegido entre `generateContent` e Interactions ([ADR-06](docs/decisiones.md#adr-06)); igual conjunto de contrato que los demás | 5 |
 | T2-07 | Azure OpenAI | T2-03 | Despliegues y versiones de API; clave | 3 |
 | T2-08 | Perfiles: Mistral, DeepSeek, Groq, Hugging Face, vLLM y LM Studio | T2-02 | Un archivo por perfil, con diferencias y prueba de contrato | 5 |
 | T2-09 | Adaptadores externos y guía | T2-05 | Uno de ejemplo, en otro paquete, funciona en una imagen derivada sin tocar el núcleo | 3 |

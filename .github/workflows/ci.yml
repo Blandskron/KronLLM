@@ -42,6 +42,16 @@ jobs:
       - run: uv build
       - run: uv run python tests/check_dist.py dist
 
+  # Los SDK oficiales juzgan lo que enviamos y leen lo que respondemos. No llama a ningún proveedor.
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *uv
+      - run: uv sync --group contract
+      - run: uv run --group contract pytest tests/test_contract.py
+
   # Toda la historia, no solo el último commit: borrar un secreto no lo retira.
   secrets:
     runs-on: ubuntu-24.04

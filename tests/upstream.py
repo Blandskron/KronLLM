@@ -183,7 +183,8 @@ class _Handler(BaseHTTPRequestHandler):
             for chunk in reply.chunks:
                 if closing.wait(reply.pause):
                     break
-                self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                if chunk:  # en HTTP, un trozo vacío significa «fin»
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
             if not reply.cut:
                 self.wfile.write(b"0\r\n\r\n")
         if reply.cut:

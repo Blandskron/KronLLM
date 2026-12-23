@@ -1,6 +1,6 @@
 # Reglas para agentes y colaboradores
 
-**Estado:** etapa [E0](ROADMAP.md#e0-cimientos), los cimientos. Hay herramientas, CI e imagen; ninguna función todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
+**Estado:** etapa [E0](ROADMAP.md#e0-cimientos), los cimientos. Hay herramientas, CI, imagen y el modelo canónico con sus traducciones; ninguna función todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
 
 ## Trabajo
 
@@ -54,6 +54,7 @@ Requieren [uv](https://docs.astral.sh/uv/), que instala Python 3.14 si falta.
 uv sync                        # entorno con las versiones bloqueadas
 uv run pytest
 uv run ruff format && uv run ruff check && uv run mypy
+uv run --group contract pytest tests/test_contract.py   # con los SDK oficiales; sin red externa
 
 # Imagen, con Docker en marcha. No publica nada.
 uv run python deploy/build_image.py
@@ -63,6 +64,7 @@ uv run python deploy/check_image.py kronllm:<versión>
 
 - **Un módulo nuevo** se añade en `pyproject.toml` y en `.dockerignore`; sus reglas ya están en [tests/architecture.py](tests/architecture.py) y en la tabla de la [arquitectura](docs/arquitectura.md#módulos), que deben coincidir. **Un paquete externo**, en `EXTERNAL`, solo para el módulo que lo usa.
 - **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin.
+- **Traducir nunca pierde en silencio:** lo que no cabe se añade a `Losses` y a la [tabla](docs/arquitectura.md#modelo-canónico). Los ejemplos de [tests/published](tests/published) son los que publica cada proveedor; no se editan.
 - **Los documentos se prueban:** enlaces, tareas citadas y suma de puntos del roadmap.
 
 ## Estilo

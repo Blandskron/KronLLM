@@ -1,0 +1,129 @@
+"""Los SDK oficiales juzgan lo que enviamos y leen lo que respondemos.
+
+Necesita ``uv sync --group contract``. No llama a ningún proveedor: comprueba **formas**. Que un
+modelo real acepte una firma devuelta solo lo dirá una llamada real (P-04).
+"""
+
+from collections.abc import Iterable
+from typing import Any
+
+import pytest
+from samples import ANTHROPIC_HARD, GEMINI_HARD, follow, result, stream
+from test_canonical import FULL
+from upstream import SSE, Reply, Upstream
+
+from gateway.chat_completions import StreamEncoder, build_response, parse_request
+from protocol.model import Call
+from protocol.reading import wire
+from providers import chat_completions, gemini, messages
+from providers.sse import decode
+
+pydantic = pytest.importorskip("pydantic", reason="sin el grupo contract")
+anthropic_types = pytest.importorskip("anthropic.types.message_create_params")
+openai = pytest.importorskip("openai")
+openai_types = pytest.importorskip("openai.types.chat.completion_create_params")
+google_types = pytest.importorskip("google.genai.types")
+
+CALLS = {
+    "completa": FULL,
+    "de Anthropic": follow(
+        messages.parse_response(ANTHROPIC_HARD), result("toolu_1"), result("toolu_2")
+    ),
+    "de Gemini": follow(gemini.parse_response(GEMINI_HARD), result("fc1"), result("fc2")),
+}
+
+
+def settled(value: Any) -> Any:
+    """Los SDK declaran ``Iterable``, y pydantic solo valida sus elementos al recorrerlos."""
+    if isinstance(value, dict):
+        return {key: settled(item) for key, item in value.items()}
+    if isinstance(value, Iterable) and not isinstance(value, str):
+        return [settled(item) for item in value]
+    return value
+
+
+def accepted(kind: Any, body: Any) -> None:
+    """Válido y sin campos de más: un ``TypedDict`` los descarta sin avisar."""
+    assert settled(pydantic.TypeAdapter(kind).validate_python(body)) == body
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_anthropic_accepts_the_shape(call: Call) -> None:
+    body = messages.build_request(call, "claude", default_max_tokens=100, system_messages=True)
+    accepted(anthropic_types.MessageCreateParamsNonStreaming, body.value)
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_openai_accepts_the_shape(call: Call) -> None:
+    body = chat_completions.build_request(call, "gpt")
+    accepted(openai_types.CompletionCreateParamsNonStreaming, body.value)
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_google_accepts_the_shape(call: Call) -> None:
+    body: Any = gemini.build_request(call).value
+    kinds = {
+        "contents": google_types.Content,
+        "systemInstruction": google_types.Content,
+        "tools": google_types.Tool,
+        "toolConfig": google_types.ToolConfig,
+        "generationConfig": google_types.GenerationConfig,
+    }
+    assert body.keys() <= kinds.keys()
+    for name, value in body.items():
+        for item in value if isinstance(value, list) else [value]:
+            # Los tipos de Google rechazan por sí mismos cualquier campo desconocido.
+            kinds[name].model_validate(item)
+
+
+def client(upstream: Upstream) -> Any:
+    return openai.OpenAI(base_url=f"{upstream.url}/v1", api_key="prueba", max_retries=0)
+
+
+QUESTION = {"role": "user", "content": "¿Qué tiempo hace?"}
+
+
+def test_the_openai_sdk_returns_our_field_untouched(upstream: Upstream) -> None:
+    whole = build_response(messages.parse_response(ANTHROPIC_HARD), "alias", 0)
+    upstream.reply(Reply(body=wire(whole)), Reply(body=wire(whole)))
+
+    with client(upstream) as sdk:
+        answer = sdk.chat.completions.create(model="alias", messages=[QUESTION])
+        message = answer.choices[0].message
+        # Lo que hace cualquier aplicación: añadir el mensaje recibido al historial.
+        sdk.chat.completions.create(model="alias", messages=[QUESTION, message])
+
+    _, call = parse_request(upstream.requests[1].json())
+    assert call.losses == ()
+    assert call.value.messages[1].content == messages.parse_response(ANTHROPIC_HARD).content
+
+
+def test_the_openai_sdk_reads_our_stream(upstream: Upstream) -> None:
+    encoder = StreamEncoder("alias", 0, include_usage=True)
+    events = decode([stream("anthropic_thinking.sse")], messages.StreamDecoder())
+    upstream.reply(Reply(headers=SSE, chunks=[encoder.feed(event) for event in events]))
+
+    with (
+        client(upstream) as sdk,
+        sdk.chat.completions.stream(model="alias", messages=[QUESTION]) as running,
+    ):
+        message = running.get_final_completion().choices[0].message
+
+    assert message.content.startswith("# No-downtime move")
+    assert message.kronllm["blocks"][0]["type"] == "reasoning"
+
+
+def test_the_openai_sdk_does_not_notice_a_clean_cut(upstream: Upstream) -> None:
+    """Por eso el gateway debe avisar **dentro** del stream si el proveedor se corta."""
+    first = b'data: {"id":"1","object":"chat.completion.chunk","created":0,"model":"m","choices":'
+    first += (
+        b'[{"index":0,"delta":{"role":"assistant","content":"Media"},"finish_reason":null}]}\n\n'
+    )
+    warning = b'data: {"error":{"message":"cortado","code":"upstream_interrupted"}}\n\n'
+    upstream.reply(Reply(headers=SSE, chunks=[first]), Reply(headers=SSE, chunks=[first, warning]))
+
+    with client(upstream) as sdk:
+        silent = list(sdk.chat.completions.create(model="m", messages=[QUESTION], stream=True))
+        assert [chunk.choices[0].finish_reason for chunk in silent] == [None]
+        with pytest.raises(openai.APIError):
+            list(sdk.chat.completions.create(model="m", messages=[QUESTION], stream=True))

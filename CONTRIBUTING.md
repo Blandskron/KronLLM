@@ -4,7 +4,7 @@ Sigue el estándar Git Flow de Blandskron, BLK-ENG-001 v1.0, igual que KronIAM. 
 
 **Un fallo de seguridad no va en una incidencia ni en un pull request:** lee [SECURITY.md](SECURITY.md).
 
-> `develop` y las protecciones de rama todavía no existen: las crea la tarea T0-03, con autorización del propietario ([P-03](docs/decisiones.md#pendientes-del-propietario)).
+> Las protecciones de rama todavía no existen: las crea la tarea T0-03, con autorización del propietario ([P-03](docs/decisiones.md#pendientes-del-propietario)).
 
 ## El camino de un cambio
 
