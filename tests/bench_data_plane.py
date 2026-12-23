@@ -12,13 +12,14 @@
 # ///
 """T0-05: cuánto cuesta un stream según el framework y el cliente HTTP. Solo Linux.
 
-    uv run --script tests/bench_data_plane.py [rondas]
+    uv run --script tests/bench_data_plane.py [medidas] [minutos]
 
 No es una prueba de la suite ni usa un proveedor real. Cada combinación traduce lo mismo con el
 código de ``providers`` y ``gateway``; solo cambian el framework y el cliente. ``ninguno`` es
 ASGI sin framework: el suelo. ``django con consola`` pasa por el middleware de una consola, como
 en el papel ``all``. Proveedor, gateway y carga van en procesos y núcleos físicos
-distintos, y el orden rota en cada ronda para repartir la carga ajena del equipo.
+distintos. Antes y después de cada medida se cronometra un trabajo fijo: si el núcleo iba más
+lento que en su mejor momento, había carga ajena y la medida se descarta y se repite.
 """
 
 import asyncio
@@ -43,6 +44,7 @@ from providers.sse import SSEParser
 
 STREAMS, TOKENS, INTERVAL, RAMP = 300, 50, 0.1, 1.0
 UPSTREAM, GATEWAY = 9001, 9002
+TOLERANCE = 1.25
 CORES = {"upstream": 4, "gateway": 2, "load": 6, "main": 0}
 FRAMEWORKS = ("ninguno", "django", "django con consola", "fastapi")
 CLIENTS = ("httpx", "aiohttp")
@@ -314,6 +316,16 @@ def cpu(pid: int) -> float:
     return (int(fields[11]) + int(fields[12])) / float(os.sysconf("SC_CLK_TCK"))
 
 
+def spin() -> float:
+    """Milisegundos de un trabajo fijo en el núcleo del gateway: sube si algo ajeno lo frena."""
+    pin("gateway")
+    start = time.perf_counter()
+    sum(number * number for number in range(3_000_000))
+    lasted = (time.perf_counter() - start) * 1000
+    pin("main")
+    return lasted
+
+
 def memory(pid: int, name: str) -> float:
     status = Path(f"/proc/{pid}/status").read_text()
     return int(status.partition(f"{name}:")[2].split()[0]) / 1024
@@ -336,6 +348,7 @@ def run_load(kind: str) -> Any:
 
 
 def measure(framework: str, client: str) -> dict[str, float]:
+    before_ms = spin()
     process = subprocess.Popen(role("gateway", framework, client))
     try:
         ready(GATEWAY)
@@ -348,40 +361,65 @@ def measure(framework: str, client: str) -> dict[str, float]:
     finally:
         process.terminate()
         process.wait()
-    extra = {"cpu_ms": used * 1000 / STREAMS, "core": 100 * used / lasted, "left": left}
+    extra = {
+        "cpu_ms": used * 1000 / STREAMS,
+        "core": 100 * used / lasted,
+        "left": left,
+        "spin": max(before_ms, spin()),
+    }
     return {**result, **extra, "idle": idle, "kib": (peak - idle) * 1024 / STREAMS}
 
 
-def main(rounds: int) -> None:
+def main(wanted: int, minutes: float) -> None:
     cells = [(framework, client) for framework in FRAMEWORKS for client in CLIENTS]
     results: dict[tuple[str, str], list[dict[str, float]]] = {cell: [] for cell in cells}
+    best, deadline = min(spin() for _ in range(10)), time.monotonic() + minutes * 60
+
+    def valid(cell: tuple[str, str]) -> list[dict[str, float]]:
+        return [run for run in results[cell] if run["spin"] <= best * TOLERANCE]
+
     provider = subprocess.Popen(role("upstream"))
     try:
         ready(UPSTREAM)
-        for number in range(rounds):
-            for cell in cells[number * 3 :] + cells[: number * 3]:
-                results[cell].append(measure(*cell))
+        while time.monotonic() < deadline:
+            # Primero la que menos medidas válidas tiene: las combinaciones se alternan solas.
+            cell = min(cells, key=lambda cell: (len(valid(cell)), len(results[cell])))
+            if len(valid(cell)) >= wanted:
+                break
+            if (now := spin()) > best * TOLERANCE:
+                time.sleep(1)
+                continue
+            best = min(best, now)
+            results[cell].append(measure(*cell))
+            best = min(best, results[cell][-1]["spin"])
     finally:
         provider.terminate()
         provider.wait()
-    print(f"{STREAMS} streams, {TOKENS} palabras cada {INTERVAL} s, {rounds} rondas. Mediana.")
+    print(
+        f"{STREAMS} streams, {TOKENS} palabras cada {INTERVAL} s. Control: {best:.0f} ms. Mediana."
+    )
     print(
         "| Framework | Cliente | CPU por stream, ms (mín.-máx.) | Núcleo, % "
-        "| Primer token p50 / p95, ms | Memoria en reposo, MiB | Por stream, KiB | Sin cancelar |"
+        "| Primer token p50 / p95, ms | Memoria en reposo, MiB | Por stream, KiB | Sin cancelar "
+        "| Válidas |"
     )
-    print("|---|---|---|---|---|---|---|---|")
-    for (framework, client), runs in results.items():
+    print("|---" * 9 + "|")
+    for cell in cells:
+        runs, total = valid(cell), len(results[cell])
+        if not runs:
+            print(f"| {cell[0]} | {cell[1]} | sin medidas válidas de {total} |")
+            continue
         mid = {key: statistics.median(run[key] for run in runs) for key in runs[0]}
-        costs = [run["cpu_ms"] for run in runs]
+        costs, left = [run["cpu_ms"] for run in runs], max(run["left"] for run in results[cell])
         print(
-            f"| {framework} | {client} | {mid['cpu_ms']:.1f} ({min(costs):.1f}-{max(costs):.1f}) "
+            f"| {cell[0]} | {cell[1]} | {mid['cpu_ms']:.1f} ({min(costs):.1f}-{max(costs):.1f}) "
             f"| {mid['core']:.0f} | {mid['p50']:.1f} / {mid['p95']:.1f} | {mid['idle']:.0f} "
-            f"| {mid['kib']:.0f} | {max(run['left'] for run in runs):.0f} de 20 |"
+            f"| {mid['kib']:.0f} | {left:.0f} de 20 | {len(runs)} de {total} |"
         )
 
 
 if __name__ == "__main__":
-    name, *rest = sys.argv[1:] or ["3"]
+    name, *rest = sys.argv[1:] or ["5"]
     if name in CORES:
         pin(name)
         if name == "gateway":
@@ -392,4 +430,4 @@ if __name__ == "__main__":
             uvloop.run(upstream() if name == "upstream" else load(rest[0]))
     else:
         pin("main")
-        main(int(name))
+        main(int(name), float(rest[0]) if rest else 10)
