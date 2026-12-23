@@ -1,0 +1,72 @@
+# Reglas para agentes y colaboradores
+
+**Estado:** etapa [E0](ROADMAP.md#e0-cimientos), los cimientos. Hay herramientas, CI, imagen y el modelo canónico con sus traducciones; ninguna función todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
+
+## Trabajo
+
+1. Una tarea del [roadmap](ROADMAP.md) por vez, con sus dependencias hechas. Termina cuando cumple sus criterios y los [quality gates](ROADMAP.md#quality-gates), no cuando compila.
+2. Para apartarte de una decisión, cámbiala en [decisiones](docs/decisiones.md) con el motivo, en el mismo cambio.
+3. No llames implementado, validado o seguro a algo sin código o prueba enlazados. Un proveedor simulado no es una integración real: dilo.
+4. Ramas y commits, según [CONTRIBUTING](CONTRIBUTING.md). Nadie sube directamente a `main` ni a `develop`.
+5. No publiques imágenes ni versiones, ni cambies otros repositorios, sin autorización del propietario.
+6. Comprueba en la documentación oficial cada dato de un proveedor (parámetros, precios, límites) y anota su fecha. No lo escribas de memoria.
+7. No añadas un documento si cabe en uno existente. Al terminar una tarea, actualiza su documento y `CHANGELOG.md` si algo se nota.
+
+## Reglas que no se rompen
+
+**Alcance**
+
+- KronLLM transporta llamadas a herramientas; no las ejecuta. Sin agentes, RAG ni lógica de negocio.
+- Lo opcional nace apagado. El núcleo funciona sin KronIAM, Agnara, Redis ni ningún proveedor concreto.
+
+**Código**
+
+- `core`, `protocol`, `providers` y `routing` no importan Django ni FastAPI ([reglas](tests/architecture.py)). Un adaptador no conoce organizaciones, claves ni la base de datos.
+- Un proveedor nuevo no cambia el núcleo. Si lo exige, el contrato del adaptador está mal: corrígelo primero.
+- Solo el núcleo envía peticiones y reintenta. Nunca un adaptador.
+- Consola y API llaman a los mismos servicios; ninguna escribe modelos.
+- Toda fila de cliente lleva `organization` y se consulta acotada.
+- Los importes son `Decimal`. Un costo desconocido no es cero.
+
+**Seguridad**
+
+- La petición no elige dirección, credencial ni política. Sin passthrough genérico.
+- El permiso se comprueba en cada destino, también en los de fallback, y al listar.
+- Ninguna credencial, clave, prompt ni respuesta aparece en registros, trazas, errores o pruebas.
+- Un modelo local no pasa a uno externo salvo que el alias lo declare.
+- Nada se reintenta después de enviar contenido al cliente, ni cuando pudo cobrarse.
+- Toda salida de red pasa por la capa protegida de `core`.
+- Ninguna regla de seguridad usa `assert`. Sin usuarios, claves ni secretos por defecto.
+- Criptografía y protocolos, solo con bibliotecas establecidas.
+- Ni un modelo ni un prompt conceden permisos. Un guardrail es una capa más.
+
+**Dependencias y CI**
+
+- Versiones fijadas con hash; imágenes por digest; acciones por SHA.
+- El escáner de vulnerabilidades no comparte trabajo con credenciales de publicación.
+- Una dependencia nueva se justifica en el pull request: qué evita escribir y qué arrastra.
+
+## Comandos
+
+Requieren [uv](https://docs.astral.sh/uv/), que instala Python 3.14 si falta.
+
+```bash
+uv sync                        # entorno con las versiones bloqueadas
+uv run pytest
+uv run ruff format && uv run ruff check && uv run mypy
+uv run --group contract pytest tests/test_contract.py   # con los SDK oficiales; sin red externa
+
+# Imagen, con Docker en marcha. No publica nada.
+uv run python deploy/build_image.py
+KRONLLM_TEST_IMAGE=kronllm:<versión> uv run pytest tests/test_image.py
+uv run python deploy/check_image.py kronllm:<versión>
+```
+
+- **Un módulo nuevo** se añade en `pyproject.toml` y en `.dockerignore`; sus reglas ya están en [tests/architecture.py](tests/architecture.py) y en la tabla de la [arquitectura](docs/arquitectura.md#módulos), que deben coincidir. **Un paquete externo**, en `EXTERNAL`, solo para el módulo que lo usa.
+- **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin.
+- **Traducir nunca pierde en silencio:** lo que no cabe se añade a `Losses` y a la [tabla](docs/arquitectura.md#modelo-canónico). Los ejemplos de [tests/published](tests/published) son los que publica cada proveedor; no se editan.
+- **Los documentos se prueban:** enlaces, tareas citadas y suma de puntos del roadmap.
+
+## Estilo
+
+Documentación en español, directa y sin promesas. Código, API y mensajes de commit siguen las convenciones de KronIAM.
