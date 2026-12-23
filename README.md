@@ -2,7 +2,7 @@
 
 **Gateway de modelos de lenguaje, open source y autohospedable.** Una sola API para tus aplicaciones y agentes, con modelos de cualquier proveedor o en tu propio equipo, y con permisos, presupuestos y métricas en el mismo sitio.
 
-> **Estado: en diseño. Todavía no hay código ni imagen que instalar.** Este repositorio contiene la investigación, la arquitectura y el [roadmap](ROADMAP.md). La primera versión utilizable será la 0.1.
+> **Estado: en construcción. Todavía no hay nada que instalar.** Este repositorio contiene el diseño, las herramientas de desarrollo y el [roadmap](ROADMAP.md). La primera versión utilizable será la 0.1.
 
 ## Qué resuelve
 

@@ -1,6 +1,6 @@
 # Reglas para agentes y colaboradores
 
-**Estado:** en diseño, sin código. Lo siguiente es la etapa [E0](ROADMAP.md#e0-cimientos). Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
+**Estado:** etapa [E0](ROADMAP.md#e0-cimientos), los cimientos. Hay herramientas, CI e imagen; ninguna función todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
 
 ## Trabajo
 
@@ -48,7 +48,22 @@
 
 ## Comandos
 
-Todavía no hay. T0-01 los crea y los anota aquí: `uv`, `ruff`, `mypy` y `pytest`, como en KronIAM.
+Requieren [uv](https://docs.astral.sh/uv/), que instala Python 3.14 si falta.
+
+```bash
+uv sync                        # entorno con las versiones bloqueadas
+uv run pytest
+uv run ruff format && uv run ruff check && uv run mypy
+
+# Imagen, con Docker en marcha. No publica nada.
+uv run python deploy/build_image.py
+KRONLLM_TEST_IMAGE=kronllm:<versión> uv run pytest tests/test_image.py
+uv run python deploy/check_image.py kronllm:<versión>
+```
+
+- **Un módulo nuevo** se añade en `pyproject.toml` y en `.dockerignore`; sus reglas ya están en [tests/architecture.py](tests/architecture.py) y en la tabla de la [arquitectura](docs/arquitectura.md#módulos), que deben coincidir. **Un paquete externo**, en `EXTERNAL`, solo para el módulo que lo usa.
+- **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin.
+- **Los documentos se prueban:** enlaces, tareas citadas y suma de puntos del roadmap.
 
 ## Estilo
 

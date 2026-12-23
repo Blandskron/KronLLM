@@ -1,6 +1,6 @@
 # Roadmap de KronLLM
 
-**Estado:** diseño terminado, sin código. **Siguiente:** E0. Sin fechas: no hay velocidad medida. Los puntos son Fibonacci relativos, **no horas ni compromisos**.
+**Estado:** en E0, sin funciones todavía. **Siguiente:** T0-06. Sin fechas: no hay velocidad medida. Los puntos son Fibonacci relativos, **no horas ni compromisos**.
 
 ## Orden
 
@@ -58,6 +58,7 @@ Los cumple **toda** etapa antes de cerrarse. Un fallo se arregla o se escribe co
 
 - **Objetivo observable:** un cambio que rompe tipos, dependencias o imagen no se puede fusionar.
 - **Riesgo:** alargarla. No incluye ninguna función.
+- **Hecho:** T0-01, T0-02 ([prueba](tests/test_architecture.py)), T0-04 ([imagen](tests/test_image.py), [control](deploy/check_image.py)) y T0-07 ([simulador](tests/upstream.py)). **A medias:** T0-03 tiene sus [flujos](.github/workflows/ci.yml), sin ejecutar aún en GitHub; faltan `develop` y las protecciones (P-03). **Pendiente:** T0-05 y T0-06.
 
 | ID | Tarea | Depende | Criterios de aceptación | Pts |
 |---|---|---|---|---|

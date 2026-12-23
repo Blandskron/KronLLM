@@ -4,4 +4,5 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
-- Investigación de plataformas, arquitectura, decisiones, modelo de amenazas y roadmap. Sin código todavía.
+- Investigación de plataformas, arquitectura, decisiones, modelo de amenazas y roadmap.
+- Herramientas de desarrollo, reglas entre módulos, CI e imagen de prueba. Ninguna función todavía.

@@ -1,6 +1,6 @@
 # Seguridad y modelo de amenazas
 
-Estado: `PROPUESTA`. Describe controles **previstos**, con la etapa en que llegan; ninguno existe todavía. Para avisar de un fallo, [SECURITY.md](../SECURITY.md).
+Estado: `PROPUESTA`. Describe controles **previstos**, con la etapa en que llegan; hoy solo existe la parte de A-14 que no publica ([prueba](../tests/test_supply_chain.py)). Para avisar de un fallo, [SECURITY.md](../SECURITY.md).
 
 ## Qué se protege
 

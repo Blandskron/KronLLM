@@ -1,6 +1,6 @@
 # Arquitectura
 
-Estado: `PROPUESTA`. No hay código. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
+Estado: `PROPUESTA`, salvo las reglas entre módulos, que ya se comprueban. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
 
 ## Alcance
 

@@ -1,6 +1,6 @@
 # Seguridad
 
-KronLLM está en diseño: **no hay ninguna versión publicada**, ni nada que deba usarse en producción.
+KronLLM está en construcción: **no hay ninguna versión publicada**, ni nada que deba usarse en producción.
 
 ## Avisar de un fallo
 
