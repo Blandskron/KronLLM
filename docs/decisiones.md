@@ -34,7 +34,7 @@ Ninguna impide empezar E0. Solo P-03 bloquea una de sus tareas, la T0-03.
 | **Los dos, sobre un solo dominio** | Cada plano usa lo adecuado; el expuesto no contiene rutas de administración | Dos frameworks que actualizar y dos esquemas OpenAPI |
 
 - **Porque** los planos difieren en lo que importa: conexiones largas frente a formularios, claves frente a sesiones, público frente a privado.
-- **Límite:** FastAPI solo aparece en `gateway`. `protocol`, `providers` y `routing` no importan ningún framework, así que cambiarlo afecta a un módulo.
+- **Límite:** FastAPI solo aparece en `gateway`. `core`, `protocol`, `providers` y `routing` no importan ningún framework, así que cambiarlo afecta a un módulo.
 - **Python 3.14**, como KronIAM.
 - **Revisar si** T0-05 muestra que Django asíncrono, sin middleware, queda a menos de un 20 % de CPU por stream: entonces gana la opción de un solo framework.
 

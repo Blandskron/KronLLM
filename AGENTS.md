@@ -21,7 +21,7 @@
 
 **Código**
 
-- `protocol`, `providers` y `routing` no importan Django ni FastAPI. Un adaptador no conoce organizaciones, claves ni la base de datos.
+- `core`, `protocol`, `providers` y `routing` no importan Django ni FastAPI ([reglas](tests/architecture.py)). Un adaptador no conoce organizaciones, claves ni la base de datos.
 - Un proveedor nuevo no cambia el núcleo. Si lo exige, el contrato del adaptador está mal: corrígelo primero.
 - Solo el núcleo envía peticiones y reintenta. Nunca un adaptador.
 - Consola y API llaman a los mismos servicios; ninguna escribe modelos.

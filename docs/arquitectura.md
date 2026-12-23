@@ -53,23 +53,27 @@ Separar papeles no cambia la imagen, la base ni el código.
 
 ### Módulos
 
-Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un solo sentido y una prueba lo comprueba.
+Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un solo sentido. [Una prueba](../tests/test_architecture.py) lo comprueba y compara además esta tabla con sus reglas.
 
 | Módulo | Responsabilidad | Puede depender de |
 |---|---|---|
-| `core` | Configuración, cifrado, salida de red protegida, reloj, errores | — |
-| `audit` | Eventos de administración | core |
-| `tenancy` | Organización, proyecto, aplicación, membresía | core, audit |
-| `access` | Usuarios, sesión, roles, claves de API, decisión única de permiso | core, audit, tenancy |
-| `catalog` | Proveedor, credencial, modelo, despliegue, alias, capacidades, precios | core, audit, tenancy, access |
-| `protocol` | Modelo canónico y sus errores. Puro: sin Django, red ni base de datos | — |
-| `providers` | Adaptadores: canónico ↔ protocolo del proveedor. Sin Django ni base de datos | core, protocol |
-| `routing` | Elegir despliegue, reintentar, cortar. Trabaja sobre la instantánea | core, protocol |
-| `usage` | Consumo, costo, presupuestos y límites | core, audit, tenancy, access, catalog, protocol |
-| `gateway` | Plano de datos. Compone los anteriores | protocol, providers, routing, usage, access, catalog |
-| `console`, `api` | Presentación del plano de control | servicios de los anteriores |
-| `installation` | Primer arranque, recuperación, copia | todos menos presentación |
-| `prompts`, `evaluations`, `guardrails`, `jobs` | Después de la 1.0 | según su etapa |
+| `core` | Configuración, cifrado, salida de red protegida, reloj, errores. Puro: sin Django, FastAPI ni base de datos | — |
+| `protocol` | Modelo canónico y sus errores. Puro, y además sin red | — |
+| `audit` | Eventos de administración | `core` |
+| `tenancy` | Organización, proyecto, aplicación, membresía | `core`, `audit` |
+| `access` | Usuarios, sesión, roles, claves de API, decisión única de permiso | `core`, `audit`, `tenancy` |
+| `catalog` | Proveedor, credencial, modelo, despliegue, alias, capacidades, precios | `core`, `audit`, `tenancy`, `access` |
+| `providers` | Adaptadores: canónico ↔ protocolo del proveedor. Puro | `core`, `protocol` |
+| `routing` | Elegir despliegue, reintentar, cortar. Trabaja sobre la instantánea. Puro | `core`, `protocol` |
+| `usage` | Consumo, costo, presupuestos y límites | `core`, `protocol`, `audit`, `tenancy`, `access`, `catalog` |
+| `gateway` | Plano de datos. Compone los anteriores | `core`, `protocol`, `tenancy`, `access`, `catalog`, `providers`, `routing`, `usage` |
+| `installation` | Primer arranque, recuperación, copia | `core`, `protocol`, `audit`, `tenancy`, `access`, `catalog`, `providers`, `routing`, `usage` |
+| `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
+| `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
+
+`config` compone la aplicación y ningún módulo lo importa. Hoy es el único que existe. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
+
+Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
 ### Tecnología
 
