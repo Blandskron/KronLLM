@@ -208,7 +208,9 @@ Ida y vuelta con el **mismo** proveedor: el turno del asistente vuelve igual que
 
 Al recibir, se declaran como `context` las citas de Gemini y las herramientas que ejecuta el proveedor. Hacia Chat Completions no caben una imagen generada ni los finales `paused`, `failed` y `other`: son un error, no un `stop` falso.
 
-**Consumo.** Anthropic no suma la caché a la entrada y Gemini no suma el razonamiento a la salida. En el canónico, los totales incluyen sus partes; lo no informado es desconocido.
+**Consumo.** Anthropic no suma la caché a la entrada y Gemini no suma el razonamiento a la salida. En el canónico, los totales incluyen sus partes, como piden las convenciones de OpenTelemetry; lo no informado es desconocido.
+
+**Nombres ajenos.** El campo o el código que escribe un cliente o un proveedor solo se repite en un error o un aviso si son letras y guiones bajos, 40 como mucho; si no, «desconocido». Una clave pegada donde no toca no llega a un registro ([prueba](../tests/test_canonical.py)).
 
 ## Proveedores
 
@@ -281,16 +283,44 @@ Los filtros siempre van antes que la estrategia: ningún ahorro justifica un des
 | 429 momentáneo, 503, 529 | Sí, respetando `retry-after` | Sí |
 | 429 por tope de gasto, 401, 403 | No | Sí, y se alerta |
 | 500 o 502 recibido | No | Una vez |
-| Tiempo agotado o conexión cortada tras enviar: **pudo cobrarse** | No | Solo si el alias lo permite |
+| 408 o 504 recibido, tiempo agotado o conexión cortada tras enviar: **pudo cobrarse** | No | Solo si el alias lo permite |
 | 400, contenido rechazado | No | No |
 | Con contenido ya enviado al cliente | No | No |
 | Petición con herramientas que ejecuta el proveedor | Solo si no se llegó a conectar | Igual |
 
 - Dos reintentos como máximo por petición, en total, y siempre dentro del plazo del cliente.
+- **Espera:** exponencial y con azar completo: entre cero y `0,5 s × 2ⁿ`, 8 s como mucho. `retry-after` manda sobre ella; si no cabe en el plazo, no se espera: otro despliegue o error. Un 429 no se clasifica solo por su número.
+- **Repetir un 502 o un 504 en el mismo sitio, como hacen muchos clientes, puede pagar dos veces.** Por eso no se hace ([ADR-09](decisiones.md#adr-09)).
 - Cada intento se registra y se paga por separado.
 - **Frontera de datos** ([ADR-10](decisiones.md#adr-10)): cada despliegue es `local` o `external`. De local a externo no se pasa jamás salvo que el alias lo declare.
 
 **Duplicados.** Con `Idempotency-Key`, una repetición mientras la primera sigue en curso recibe 409. Terminada, recibe el resultado si el proyecto guarda contenido y, si no, 409 con el identificador original. La misma clave con otro cuerpo es 422.
+
+### Tiempos límite
+
+Valores de partida, por confirmar en T1-08 y ajustables por despliegue. Un modelo local que carga desde disco necesita más.
+
+| Tiempo | Partida | Si vence |
+|---|---|---|
+| Conectar | 5 s | Se reintenta: no se envió nada |
+| Primer dato | 120 s | Pudo cobrarse |
+| Entre datos, contando los de actividad | 60 s | Pudo cobrarse; si ya se envió contenido, error dentro del stream |
+| Total | 600 s | Igual |
+
+El total coincide con el que traen los SDK de OpenAI. Un nivel lento, como *flex*, lleva el suyo.
+
+### Cortes
+
+Uno por despliegue. Cuenta por separado dos clases de fallo:
+
+| Clase | Qué cuenta | Etapa |
+|---|---|---|
+| Disponibilidad | Sin conexión, 5xx, tiempos agotados | T3-05 |
+| Calidad | Un 200 vacío, con final `failed` o que incumple el JSON Schema pedido | T3-10 |
+
+- **No cuentan** un rechazo, una abstención, un final por longitud, un 400 ni una cancelación.
+- **Una sola clave no abre un corte para las demás:** bastaría un esquema imposible para dejar sin servicio a otra organización. Hacen falta fallos de varias claves; si vienen de una, el corte es solo suyo.
+- Un corte **desvía lo siguiente**; no repite lo ya cobrado.
 
 ## Costos y presupuestos
 
@@ -379,7 +409,10 @@ El contrato es HTTP. Ningún proyecto necesita una biblioteca de BLANDSKRON.
 ## Observabilidad
 
 - **Métricas** Prometheus: latencia, tiempo hasta el primer token, errores por clase, intentos, cortes, tokens, costo y reservas. Etiquetas de baja cardinalidad: nunca clave, usuario ni petición.
-- **Trazas** OpenTelemetry: una de la petición y una por intento. Se propaga `traceparent` hacia dentro; hacia un proveedor externo, no.
+- **Trazas** OpenTelemetry: una de la petición y una por intento. Se propaga `traceparent` hacia dentro; hacia un proveedor externo, no. Se exportan por OTLP/protobuf desde una cola acotada: llena, descarta y lo cuenta.
+  - **Atributos**, leídos de las [convenciones](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/registry/spans/gen_ai.client.inference.md) el 2026-12-23, aún en *Development*: `gen_ai.operation.name` (`chat`) y `gen_ai.provider.name`, obligatorios; `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.response.finish_reasons`, `error.type`; y `gen_ai.usage.` con `input_tokens`, `output_tokens`, `cache_read.input_tokens`, `cache_write.input_tokens` y `reasoning.output_tokens`. Un dato desconocido no se envía como cero.
+  - **Nunca** `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions` ni `gen_ai.tool.definitions`: llevan contenido.
+  - El identificador de petición va en la traza, nunca como etiqueta de una métrica.
 - **Registros** JSON, sin cuerpos, cabeceras de autorización ni URL con parámetros.
 - **Correlación:** `X-Request-Id` lo genera siempre KronLLM. El `X-Correlation-Id` recibido se valida, se guarda aparte y se devuelve.
 - **Salud:** `live` no toca nada externo. `ready` comprueba base, migraciones y clave maestra. La salud de un proveedor nunca hace fallar `ready`: reiniciar no lo arregla.
