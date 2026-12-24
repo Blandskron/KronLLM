@@ -49,6 +49,7 @@ from protocol.reading import (
     as_object,
     as_optional_text,
     as_text,
+    label,
 )
 
 
@@ -211,7 +212,7 @@ def _usage(raw: Json) -> Usage:
 def _unread(message: Object, dialect: Dialect, losses: Losses) -> None:
     for name, value in message.items():
         if value and name not in READ and name != dialect.reasoning_field:
-            losses.add(f"message.{name}", Effect.CONTEXT)
+            losses.add(f"message.{label(name)}", Effect.CONTEXT)
 
 
 def _first(body: Object) -> Object | None:
@@ -270,7 +271,7 @@ class StreamDecoder:
     def feed(self, data: Object) -> list[Event]:
         if failure := data.get("error"):
             code = as_object(failure, "error").get("code")
-            raise UpstreamError(code if isinstance(code, str) else "error")
+            raise UpstreamError(code)
         events: list[Event] = []
         if not self._started:
             self._started = True

@@ -5,6 +5,7 @@ Los errores dicen **dónde** está el problema, nunca qué valor había: ese val
 
 import json
 import math
+import re
 
 type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 type Object = dict[str, Json]
@@ -49,6 +50,17 @@ def dumps(value: Json) -> str:
 def wire(value: Json) -> bytes:
     """Para enviar. Escapa lo que no es ASCII: un sustituto suelto rompería UTF-8."""
     return json.dumps(value, allow_nan=False, separators=(",", ":")).encode("ascii")
+
+
+NAME = re.compile(r"[A-Za-z_]{1,40}")
+
+
+def label(value: Json) -> str:
+    """Un nombre escrito por un tercero, apto para un error, una cabecera o un registro.
+
+    Solo letras y guiones bajos: así son los campos y códigos conocidos, y casi ninguna clave.
+    """
+    return value if isinstance(value, str) and NAME.fullmatch(value) else "desconocido"
 
 
 def as_object(value: Json, where: str) -> Object:

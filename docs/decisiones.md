@@ -117,6 +117,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Porque** comprobar el gasto después deja que cien peticiones simultáneas lo superen todas.
 - **Coste:** una escritura por petición con presupuesto, y reservas mayores que el gasto final. Sin `max_tokens` se reserva el máximo configurado del alias.
 - **Límite declarado:** es un control, no una factura. La factura es la del proveedor.
+- **Costo por respuesta aprobada** ([T8-08](../ROADMAP.md#e8-prompts-y-evaluaciones)): el precio por token no dice qué modelo sale más barato si el barato falla más. Necesita evaluaciones; hasta entonces, la estrategia por costo compara solo precios y lo dice.
 
 ## ADR-12
 
@@ -190,3 +191,34 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Qué encaja:** un servidor MCP de solo lectura que consulte modelos, consumo y estado; y, como experimento, un proxy de servidores MCP registrados, con permisos por clave.
 - **A2A:** nada que ofrecer mientras KronLLM no sea un agente. Los agentes que hablen A2A lo usan como cualquier aplicación.
 - **Revisar si** dos consumidores reales piden gobernar herramientas desde el mismo sitio que los modelos.
+
+## ADR-21
+
+**Un suelo de la organización que nadie por debajo rebaja, y plantillas encima.**
+
+- **Porque** «vale el más restrictivo» no basta si cada proyecto decide qué restringe: falta quien fije el mínimo.
+- **Cómo:** el suelo es obligatorio para toda la organización. Proyecto, alias y clave solo **endurecen**: listas permitidas que se cruzan, topes que se quedan con el menor, reglas que se suman. La petición no opina ([ADR-19](#adr-19)).
+- **Si un guardrail falla o tarda de más, se bloquea.** Dejar pasar se declara regla a regla; en el suelo, solo quien administra la organización. Cada vez se cuenta en una métrica y consta en el registro.
+- **Los filtros del proveedor no cuentan como control:** cambian sin avisar y un modelo local puede no tener ninguno.
+- **Coste:** un servicio de detección caído detiene las peticiones que lo exigen. Es lo que significa exigirlo.
+- **Sigue siendo una capa más, no una garantía.** Permisos, presupuesto y frontera de datos no dependen de ella.
+- **Cuándo:** el suelo de modelos, topes y frontera llega en la 0.4; los guardrails, lo primero después de la 1.0. Lo decidió el propietario el 2026-12-23: adelantarlos sumaba 55 puntos antes de tener una versión estable.
+
+## ADR-22
+
+**KronLLM comprueba una respuesta; no busca documentos ni la reescribe.**
+
+- **Porque** que una cita exista se comprueba con código, sin otro modelo, y sirve a cualquier aplicación. Buscar los documentos es RAG, y queda fuera del [alcance](arquitectura.md#alcance).
+- **Cómo:** solo en la API nativa y si se pide. La aplicación envía sus documentos con identificador; la respuesta sigue un esquema plano (`is_answerable`, `answer`, `cited_doc_ids`). `/v1` no cambia: un campo añadido ahí rompería la compatibilidad.
+- **Dos niveles que no se confunden.** Que la cita existe es un hecho. Que respalda lo dicho es una estimación de otro modelo: cuesta dinero, se equivoca y se publica con sus errores.
+- **Abstenerse es una respuesta válida,** no un fallo: no abre un corte ni se reintenta.
+- **Descartado:** imponerlo a toda petición; corregir la respuesta en silencio.
+
+## ADR-23
+
+**KronLLM no reordena el prompt para aprovechar la caché del proveedor.**
+
+- **Porque** el orden cambia lo que el modelo responde, y el razonamiento firmado de Anthropic está ligado a lo que lo precede ([hechos](investigacion.md#hechos-que-condicionan-el-diseño)). Lo estable primero y lo variable al final es trabajo de la aplicación, o de una plantilla de [E8](../ROADMAP.md#e8-prompts-y-evaluaciones).
+- **Lo que sí hace:** conserva el orden recibido, mantiene cada conversación en su despliegue, pide la caché donde el proveedor lo exige y enseña cuánto se leyó, cuánto se escribió y si compensó.
+- **Apagada por defecto donde hay que pedirla:** escribir cuesta más que no usarla (1,25 veces en Anthropic, o 2 durante una hora). Con prefijos que no se repiten, pierde dinero.
+- **Un descuento no es un ahorro:** el 90 o 95 % se aplica a los tokens **leídos** de caché, a partir de un tamaño mínimo; no a la factura.

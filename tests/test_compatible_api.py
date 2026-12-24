@@ -22,6 +22,7 @@ from gateway.chat_completions import (
     Unsupported,
     build_response,
     parse_request,
+    wants_usage,
 )
 from protocol.events import BlockDelta, BlockStart, collect
 from protocol.model import Effect, Image, Loss, Reasoning, Response, Stop, Text
@@ -29,6 +30,7 @@ from protocol.reading import Json, Malformed, Object, loads
 from providers import chat_completions, gemini, messages
 from providers.sse import Decoder, SSEParser, decode
 
+OBFUSCATION = "stream_options.include_obfuscation"
 QUESTION: Object = {"role": "user", "content": "¿Qué tiempo hace?"}
 READERS = {
     "anthropic": (messages.parse_response, ANTHROPIC_HARD, ("toolu_1", "toolu_2")),
@@ -238,6 +240,9 @@ def test_a_full_request() -> None:
             {"messages": [{"role": "user", "content": [{"type": "input_audio"}]}]},
             "messages[0].content.type",
         ),
+        ({"stream": True, "stream_options": {"include_obfuscation": True}}, OBFUSCATION),
+        ({"sk-abc123": 1}, "desconocido"),
+        ({"messages": [{"role": "user", "content": "a", "b\nc": 1}]}, "messages[0].desconocido"),
     ],
 )
 def test_nothing_is_ignored_in_silence(extra: Object, param: str) -> None:
@@ -245,6 +250,46 @@ def test_nothing_is_ignored_in_silence(extra: Object, param: str) -> None:
         parse_request({"model": "a", "messages": [QUESTION], **extra})
 
     assert error.value.param == param
+
+
+@pytest.mark.parametrize(
+    ("extra", "where"),
+    [
+        ({"max_tokens": 5, "max_completion_tokens": 5000}, "max_tokens"),
+        ({"max_tokens": 0}, "max_completion_tokens"),
+        ({"max_completion_tokens": -1}, "max_completion_tokens"),
+        ({"temperature": 2.1}, "temperature"),
+        ({"temperature": -0.1}, "temperature"),
+        ({"top_p": 1.1}, "top_p"),
+        ({"stream": True, "stream_options": "texto"}, "stream_options"),
+        ({"stream_options": {"include_usage": True}}, "stream_options"),
+    ],
+)
+def test_an_impossible_setting_is_rejected_before_paying(extra: Object, where: str) -> None:
+    with pytest.raises(Malformed) as error:
+        parse_request({"model": "a", "messages": [QUESTION], **extra})
+
+    assert error.value.where == where
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"max_tokens": 5, "max_completion_tokens": 5, "temperature": 2, "top_p": 0},
+        {"max_tokens": None, "max_completion_tokens": 5, "temperature": 0, "top_p": 1},
+    ],
+)
+def test_the_edges_of_each_setting_are_valid(extra: Object) -> None:
+    _, call = parse_request({"model": "a", "messages": [QUESTION], **extra})
+
+    assert call.value.max_output_tokens == 5
+    assert (call.value.temperature, call.value.top_p) == (extra["temperature"], extra["top_p"])
+
+
+def test_usage_is_only_promised_to_who_asks_for_it() -> None:
+    assert wants_usage({"stream": True, "stream_options": {"include_usage": True}})
+    assert not wants_usage({"stream": True, "stream_options": {"include_usage": False}})
+    assert not wants_usage({"stream": True})
 
 
 @pytest.mark.parametrize(

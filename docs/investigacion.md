@@ -41,6 +41,16 @@ Consultado el 2026-12-23. **Leído** significa que se abrió la fuente original;
 | En Django, un solo middleware síncrono obliga a usar un hilo por petición | El plano de datos no comparte la pila de middleware de la consola | Leído: [Django asíncrono](https://docs.djangoproject.com/en/5.2/topics/async/) |
 | Existe una edición 2026 del OWASP GenAI LLM Top 10 | Es la referencia del modelo de amenazas | Leído: [lista](https://github.com/GenAI-Security-Project/GenAI-LLM-Top10) |
 
+Leídos el 2026-12-23, para la [auditoría](../ROADMAP.md#prioridades-de-la-auditoría):
+
+| Hecho | Consecuencia | Fuente |
+|---|---|---|
+| Leer de caché cuesta hasta un 95 % menos en OpenAI, un 95 % en Gemini 4 y un 90 % en casi todo Anthropic. Hay un mínimo: 1.024 tokens visibles desde GPT-5.6, 4.096 en Gemini 4 | El descuento es por token leído, no sobre la factura | [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching), [Gemini](https://ai.google.dev/gemini-api/docs/caching), [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
+| Escribir en caché cuesta 1,25 veces la entrada en GPT-5.6 y en Anthropic, donde una hora cuesta 2. Gemini 4 lo cobrará a 1,25 desde el 2027-01-12 | El precio distingue la escritura y su duración | Las mismas |
+| En OpenAI y Gemini la caché es automática. En Anthropic hay que pedirla con `cache_control` | El adaptador de Anthropic aún no la pide: hoy no habría ahorro | Las mismas |
+| Los lotes cuestan la mitad en los tres, y tardan hasta 24 horas en OpenAI | T10-03 | [OpenAI](https://developers.openai.com/api/docs/guides/batch), [Anthropic](https://platform.claude.com/docs/en/build-with-claude/batch-processing), [Gemini](https://ai.google.dev/gemini-api/docs/batch-api) |
+| *Flex* cobra como los lotes, pero responde en la misma petición. Sin cupo, OpenAI da un 429 `flex_unavailable` que no se cobra, y Gemini, un 503. En Gemini está en *preview* | T10-06. El código del error importa tanto como su número | [OpenAI](https://developers.openai.com/api/docs/guides/flex-processing), [Gemini](https://ai.google.dev/gemini-api/docs/flex-inference) |
+
 ## El caso LiteLLM
 
 | Qué ocurrió en 2026 | Qué enseña | Fuente |

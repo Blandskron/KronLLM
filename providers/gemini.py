@@ -48,6 +48,7 @@ from protocol.reading import (
     as_optional_text,
     as_text,
     dumps,
+    label,
     loads,
 )
 from providers.ids import PREFIX, invented
@@ -267,7 +268,7 @@ def _read_part(part: Object, call_id: str, losses: Losses) -> Block | None:
         media_type = as_text(blob.get("mimeType"), "inlineData.mimeType")
         return Image(media_type=media_type, data=as_text(blob.get("data"), "inlineData.data"))
     for name in sorted(part.keys() - {SIGNATURE, "thought"}):
-        losses.add(f"parte {name}", Effect.CONTEXT)
+        losses.add(f"parte {label(name)}", Effect.CONTEXT)
     return None
 
 
@@ -307,7 +308,7 @@ class StreamDecoder:
     def feed(self, data: Object) -> list[Event]:
         if failure := data.get("error"):
             status = as_object(failure, "error").get("status")
-            raise UpstreamError(status if isinstance(status, str) else "error")
+            raise UpstreamError(status)
         events: list[Event] = []
         if self._started is None:
             identifier = as_optional_text(data.get("responseId"), "responseId") or ""
