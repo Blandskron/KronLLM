@@ -40,6 +40,7 @@ from protocol.reading import (
     as_object,
     as_optional_text,
     as_text,
+    label,
     wire,
 )
 
@@ -79,17 +80,47 @@ class Unfinished(ProtocolError):
 def _only(entry: Object, where: str, *known: str) -> None:
     for name, value in entry.items():
         if value is not None and name not in known:
-            raise Unsupported(f"{where}.{name}" if where else name)
+            # El nombre lo escribió el cliente: pudo pegar ahí una clave o un prompt.
+            raise Unsupported(f"{where}.{label(name)}" if where else label(name))
+
+
+def _limit(body: Object) -> int | None:
+    """El tope de salida. Dos valores distintos son un error: elegir uno gastaría de más."""
+    names = ("max_completion_tokens", "max_tokens")
+    found = {value for name in names if (value := as_count(body.get(name), name)) is not None}
+    if len(found) > 1:
+        raise Malformed("max_tokens", "el mismo valor que en max_completion_tokens")
+    limit = found.pop() if found else None
+    if limit == 0:
+        raise Malformed("max_completion_tokens", "al menos 1")
+    return limit
+
+
+def _between(body: Object, name: str, top: float) -> float | None:
+    value = as_number(body.get(name), name)
+    if value is not None and not 0 <= value <= top:
+        raise Malformed(name, f"un número entre 0 y {top:g}")
+    return value
+
+
+def wants_usage(body: Object) -> bool:
+    """Si la aplicación pidió el consumo al final del stream: ``StreamEncoder(include_usage=)``."""
+    if (value := body.get("stream_options")) is None:
+        return False
+    options = as_object(value, "stream_options")
+    _only(options, "stream_options", "include_usage")
+    return as_bool(options.get("include_usage"), "stream_options.include_usage") or False
 
 
 def parse_request(body: Object) -> tuple[str, Lossy[Call]]:
     """El modelo pedido y la llamada canónica."""
     _only(body, "", *FIELDS)
+    if wants_usage(body) and not body.get("stream"):
+        raise Malformed("stream_options", "que se pida con stream")
     losses = Losses()
     entries = as_list(body.get("messages"), "messages")
     if not entries:
         raise Malformed("messages", "al menos un mensaje")
-    limit = body.get("max_completion_tokens")
     effort = as_optional_text(body.get("reasoning_effort"), "reasoning_effort")
     if effort is not None and effort not in EFFORTS:
         raise Malformed("reasoning_effort", "un valor conocido")
@@ -103,11 +134,9 @@ def parse_request(body: Object) -> tuple[str, Lossy[Call]]:
         ),
         tool_choice=_tool_choice(body.get("tool_choice")),
         parallel_tool_calls=as_bool(body.get("parallel_tool_calls"), "parallel_tool_calls"),
-        max_output_tokens=as_count(
-            body.get("max_tokens") if limit is None else limit, "max_completion_tokens"
-        ),
-        temperature=as_number(body.get("temperature"), "temperature"),
-        top_p=as_number(body.get("top_p"), "top_p"),
+        max_output_tokens=_limit(body),
+        temperature=_between(body, "temperature", 2),
+        top_p=_between(body, "top_p", 1),
         stop=_stop(body.get("stop")),
         seed=_seed(body.get("seed")),
         effort=cast(Effort | None, effort),

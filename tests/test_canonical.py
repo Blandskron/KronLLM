@@ -218,6 +218,12 @@ def test_a_cut_is_never_taken_for_an_end(data: bytes, decoder: Callable[[], Deco
             gemini.StreamDecoder(),
             "UNAVAILABLE",
         ),
+        (
+            {"error": {"code": "clave sk-privado1\nregistro falso"}},
+            chat_completions.StreamDecoder(),
+            "desconocido",
+        ),
+        ({"type": "error", "error": {}}, messages.StreamDecoder(), "desconocido"),
     ],
 )
 def test_an_error_inside_a_stream(data: Object, decoder: Decoder, kind: str) -> None:
@@ -382,6 +388,25 @@ def test_unknown_blocks_of_a_provider_are_declared() -> None:
     part: Object = {"executableCode": {"code": "1"}}
     google: Object = {"candidates": [{"finishReason": "STOP", "content": {"parts": [part]}}]}
     assert gemini.parse_response(google).losses == (Loss("parte executableCode", Effect.CONTEXT),)
+
+
+@pytest.mark.parametrize("name", ["sk-abc123", "dos\nlíneas", "a" * 41, "abc123def"])
+def test_a_strange_name_is_declared_without_repeating_it(name: str) -> None:
+    entry: Object = {"type": "text", "text": "a", name: 1}
+    message: Object = {"content": "a", name: 1}
+    choice: Object = {"message": message, "finish_reason": "stop"}
+    parts: Object = {"parts": [{name: 1}]}
+    responses = (
+        messages.parse_response({**ANTHROPIC_HARD, "content": [entry, {"type": name}]}),
+        chat_completions.parse_response({"id": "1", "model": "m", "choices": [choice]}),
+        gemini.parse_response({"candidates": [{"finishReason": "STOP", "content": parts}]}),
+    )
+
+    assert [[loss.what for loss in response.losses] for response in responses] == [
+        ["text.desconocido", "bloque desconocido"],
+        ["message.desconocido"],
+        ["parte desconocido"],
+    ]
 
 
 def test_gemini_blocked_prompt_is_a_refusal() -> None:
