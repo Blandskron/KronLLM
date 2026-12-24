@@ -5,6 +5,7 @@
 !gateway
 !protocol
 !providers
+!tenancy
 !pyproject.toml
 !uv.lock
 !LICENSE

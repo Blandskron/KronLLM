@@ -1,0 +1,124 @@
+"""T1-02: toda fila de un cliente tiene organización y ninguna consulta la olvida (A-07)."""
+
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from django.apps import apps
+from django.core.management import call_command
+from django.db import IntegrityError, connection, models, transaction
+from django.db.models import ProtectedError
+from django.test.utils import CaptureQueriesContext
+
+from tenancy.models import Organization, OrganizationOwned, Project
+from tenancy.scope import UnscopedQuery
+from tenancy.services import default_organization, default_project
+
+ROOT = Path(__file__).parent.parent
+pytestmark = pytest.mark.django_db
+
+# Tablas que no son de ningún cliente. Añadir una exige decir aquí por qué.
+PLATFORM: set[type[models.Model]] = {Organization}
+# Código que cruza organizaciones a propósito.
+ACROSS: set[str] = {"tenancy/scope.py"}
+
+
+@pytest.fixture
+def other() -> Organization:
+    return Organization.objects.create(name="Otra", slug="otra")
+
+
+def test_there_is_always_one_of_each() -> None:
+    organization = default_organization()
+
+    assert default_project(organization).organization == organization
+    assert Organization.objects.count() == 1
+
+
+def test_every_table_belongs_to_an_organization() -> None:
+    owned = [model for model in apps.get_models() if model not in PLATFORM]
+
+    assert Project in owned
+    for model in owned:
+        assert issubclass(model, OrganizationOwned), f"{model.__name__}: ¿de qué organización es?"
+        field = model._meta.get_field("organization")
+        assert (field.null, field.related_model) == (False, Organization)
+        with pytest.raises(UnscopedQuery):
+            model._default_manager.all()
+
+
+UNSCOPED: dict[str, Callable[[], object]] = {
+    "all": lambda: Project.objects.all(),
+    "filter": lambda: Project.objects.filter(slug="default"),
+    "get": lambda: Project.objects.get(slug="default"),
+    "count": lambda: Project.objects.count(),
+    "exists": lambda: Project.objects.exists(),
+    "update": lambda: Project.objects.update(name="x"),
+    "get_or_create": lambda: Project.objects.get_or_create(slug="x"),
+    "bulk_create": lambda: Project.objects.bulk_create([]),
+    "raw": lambda: Project.objects.raw("SELECT 1"),
+    "values": lambda: Project.objects.values("id"),
+    "sin organización": lambda: Project.objects.in_organization(None),  # type: ignore[arg-type]
+    "otra cosa": lambda: Project.objects.in_organization(Project()),
+    "sin guardar": lambda: Project.objects.in_organization(Organization()),
+    "inversa": lambda: getattr(default_organization(), "projects").all(),  # noqa: B009
+}
+
+
+@pytest.mark.parametrize("query", UNSCOPED.values(), ids=UNSCOPED)
+def test_a_query_without_scope_fails(query: Callable[[], object]) -> None:
+    with pytest.raises(UnscopedQuery):
+        query()
+
+
+def test_a_scoped_query_only_sees_its_own(other: Organization) -> None:
+    theirs = Project.objects.create(organization=other, name="Suyo", slug="default")
+    mine = default_organization()
+
+    assert list(Project.objects.in_organization(other)) == [theirs]
+    assert theirs not in Project.objects.in_organization(mine)
+    with CaptureQueriesContext(
+        connection,
+    ) as queries:
+        list(Project.objects.in_organization(mine))
+    assert "organization_id" in queries[0]["sql"].partition("WHERE")[2]
+
+
+def rejected(change: Callable[[], Any]) -> None:
+    with pytest.raises(IntegrityError), transaction.atomic():
+        change()
+
+
+def test_the_database_itself_enforces_the_rules(other: Organization) -> None:
+    create = Project.objects.create
+    rejected(lambda: create(name="Sin dueño", slug="a"))
+    rejected(lambda: create(organization=default_organization(), name="Repetido", slug="default"))
+    rejected(lambda: create(organization=other, name="Mayúsculas", slug="Uno"))
+    rejected(lambda: Organization.objects.create(name="Mayúsculas", slug="Dos"))
+    rejected(lambda: Organization.objects.create(name="Segunda", slug="dos", is_default=True))
+    create(organization=other, name="Uno", slug="uno", is_default=True)
+    rejected(lambda: create(organization=other, name="Dos", slug="dos", is_default=True))
+
+
+def test_an_organization_with_data_is_not_deleted() -> None:
+    with pytest.raises(ProtectedError):
+        default_organization().delete()
+
+
+def test_crossing_organizations_is_listed() -> None:
+    modules = {path.parent.name for path in ROOT.glob("[!.]*/__init__.py")}
+    found = {
+        path.relative_to(ROOT).as_posix()
+        for module in modules
+        for path in (ROOT / module).rglob("*.py")
+        # El gestor base se salta la regla igual que «across_organizations».
+        if re.search(r"across_organizations|_base_manager|\.cursor\(", path.read_text("utf-8"))
+    }
+
+    assert found == ACROSS
+
+
+def test_migrations_are_up_to_date() -> None:
+    call_command("makemigrations", check=True, dry_run=True, verbosity=0)
