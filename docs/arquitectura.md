@@ -1,6 +1,6 @@
 # Arquitectura
 
-Estado: `PROPUESTA`, salvo las reglas entre módulos y el [modelo canónico](#modelo-canónico), que ya tienen código y pruebas. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
+Estado: `PROPUESTA`, salvo las reglas entre módulos, el [modelo canónico](#modelo-canónico) y la [clave maestra](#clave-maestra), que ya tienen código y pruebas. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
 
 ## Alcance
 
@@ -71,7 +71,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `protocol`, `providers` y `gateway`, los tres últimos solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración y el cifrado, y `protocol`, `providers` y `gateway`, solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -87,6 +87,23 @@ Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente lle
 | Estado compartido | Valkey o Redis, solo con varias réplicas de `gateway` | [ADR-04](decisiones.md#adr-04) |
 | Tareas | Papel `worker` con trabajos en la base | Sin Celery ([ADR-16](decisiones.md#adr-16)) |
 | Interfaz | Plantillas Django y KronDesignSystem | [ADR-17](decisiones.md#adr-17) |
+
+### Configuración
+
+Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre mal escrito no pasa por valor por defecto.
+
+| Variable | Qué es |
+|---|---|
+| `KRONLLM_DATA_DIR` | Carpeta de datos, en ruta absoluta. Obligatoria |
+| `KRONLLM_MASTER_KEY_FILE` | Clave maestra montada desde fuera. KronLLM la lee; no la crea ni la rota |
+
+### Clave maestra
+
+Un archivo, por defecto `master.key` en la carpeta de datos ([código](../core/master_key.py), [pruebas](../tests/test_core.py), [ADR-13](decisiones.md#adr-13)).
+
+- **No se acepta en una variable de entorno:** se vería al inspeccionar el contenedor.
+- **Si falta, KronLLM se detiene.** Solo la crea la instalación: generar otra escondería que lo guardado ya no se abre.
+- **Rotar:** se añade una clave nueva, se vuelve a cifrar cada fila y se retira la vieja. Hoy existen las piezas; la orden que recorre las filas llega con las credenciales, en T1-05.
 
 ## Una petición
 
