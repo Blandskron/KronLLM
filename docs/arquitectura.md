@@ -1,6 +1,6 @@
 # Arquitectura
 
-Estado: `PROPUESTA`, salvo las reglas entre módulos, el [modelo canónico](#modelo-canónico) y la [clave maestra](#clave-maestra), que ya tienen código y pruebas. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
+Estado: `PROPUESTA`, salvo las reglas entre módulos, el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra) y el [primer arranque](#primer-arranque-y-sesión), que ya tienen código y pruebas. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
 
 ## Alcance
 
@@ -71,7 +71,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración y el cifrado, `tenancy`, con la organización y el proyecto, y `protocol`, `providers` y `gateway`, solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración y el cifrado, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local y la sesión, `installation`, con el primer propietario, y `protocol`, `providers` y `gateway`, solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -97,6 +97,7 @@ Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre
 | `KRONLLM_DATA_DIR` | Carpeta de datos, en ruta absoluta. Obligatoria |
 | `KRONLLM_DATABASE_URL` | `postgresql://usuario:clave@servidor:puerto/base`. Sin ella, SQLite en la carpeta de datos |
 | `KRONLLM_MASTER_KEY_FILE` | Clave maestra montada desde fuera. KronLLM la lee; no la crea ni la rota |
+| `KRONLLM_PUBLIC_URL` | Dirección con la que se abre la consola, como `https://llm.example.com`. Con `https`, las cookies exigen conexión cifrada. Sin ella, la consola solo se podrá abrir desde el propio equipo |
 
 ### Clave maestra
 
@@ -105,6 +106,23 @@ Un archivo, por defecto `master.key` en la carpeta de datos ([código](../core/m
 - **No se acepta en una variable de entorno:** se vería al inspeccionar el contenedor.
 - **Si falta, KronLLM se detiene.** Solo la crea la instalación: generar otra escondería que lo guardado ya no se abre.
 - **Rotar:** se añade una clave nueva, se vuelve a cifrar cada fila y se retira la vieja. Hoy existen las piezas; la orden que recorre las filas llega con las credenciales, en T1-05.
+
+### Primer arranque y sesión
+
+No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en el servidor decide quién es el propietario ([código](../installation/services.py), [pruebas](../tests/test_installation.py)).
+
+| Orden | Hace |
+|---|---|
+| `kronllm migrate` | Prepara o actualiza la base. La primera vez, crea la clave maestra; con propietario ya creado, nunca |
+| `kronllm setup-code` | Da un código para crear al propietario desde el navegador. Sirve una vez, dura 30 minutos y anula el anterior |
+| `kronllm create-owner --email …` | Crea al propietario sin navegador |
+| `kronllm recover-owner` | Cambia su contraseña, desbloquea la cuenta y cierra sus sesiones |
+
+- **Nace uno.** Comprobar el código, gastarlo y decidir quién gana es una sola sentencia en la base: con 20 intentos simultáneos, uno.
+- **La contraseña** se pide sin mostrarla o se lee de un archivo (`--password-file`); no se admite como argumento. Mínimo 15 caracteres, lo que [NIST](https://pages.nist.gov/800-63-4/sp800-63b.html) exige sin segundo factor, y sin reglas de composición.
+- **Intentos:** 10 por cuenta y 50 por dirección cada 15 minutos; 10 para el código, en toda la instancia. Se cuentan en la base, antes de comprobar nada. En IPv6 cuenta la red `/64`.
+- **La sesión** dura 12 horas desde que se entra, se use o no. Cambiar la contraseña o desactivar la cuenta la cierra. Toda página exige sesión salvo que declare lo contrario.
+- **Falta** la pantalla: el asistente llega en T1-10. Tras un proxy, todas las visitas parecerán venir de él hasta que el servidor sepa leer la dirección real.
 
 ## Una petición
 
@@ -384,7 +402,7 @@ Una sola función decide y deniega por defecto. Los roles se conceden en una org
 
 | Quién | Cómo entra | Disponible |
 |---|---|---|
-| Primer propietario | Cuenta local, con código de instalación de un uso | 0.1 |
+| Primer propietario | Cuenta local, con código de instalación de un uso o desde la terminal | 0.1 |
 | Equipo en la consola | OpenID Connect: KronIAM u otro | 0.4 |
 | Aplicación | Clave de API | 0.1 |
 | Persona, a través de una aplicación | Token de KronIAM con introspección y audiencia de KronLLM | 1.1 |

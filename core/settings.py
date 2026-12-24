@@ -3,6 +3,7 @@
 Los mensajes nombran la variable, nunca su valor: alguien pudo pegar ahí un secreto.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,9 @@ PREFIX = "KRONLLM_"
 DATA_DIR = "KRONLLM_DATA_DIR"
 MASTER_KEY_FILE = "KRONLLM_MASTER_KEY_FILE"
 DATABASE_URL = "KRONLLM_DATABASE_URL"
-KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL}
+PUBLIC_URL = "KRONLLM_PUBLIC_URL"
+KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL}
+HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
 
 
@@ -40,6 +43,8 @@ class Settings:
     master_key_is_external: bool
     # Sin ella, SQLite en la carpeta de datos (ADR-03).
     postgresql: PostgreSQL | None
+    # Con la que se abre la consola, sin barra final. Sin ella, solo desde el propio equipo.
+    public_url: str | None
 
 
 def _path(name: str, value: str) -> Path:
@@ -71,6 +76,24 @@ def _postgresql(value: str | None) -> PostgreSQL | None:
     return PostgreSQL(host, port or 5432, name, unquote(parts.username or ""), password, options)
 
 
+def _public_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    wrong = ConfigurationError(f"{PUBLIC_URL}: debe tener la forma https://servidor:puerto")
+    try:
+        parts = urlsplit(value)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise wrong from None
+    # Un comodín o un espacio acabaría en la lista de servidores admitidos.
+    if parts.scheme not in {"https", "http"} or not host or not HOST.fullmatch(host):
+        raise wrong
+    if parts.path not in {"", "/"} or parts.query or parts.fragment or "@" in parts.netloc:
+        raise wrong
+    name = f"[{host}]" if ":" in host else host
+    return f"{parts.scheme}://{name}{f':{port}' if port else ''}"
+
+
 def load(environment: Mapping[str, str]) -> Settings:
     unknown = sorted(name for name in environment if name.startswith(PREFIX) and name not in KNOWN)
     if unknown:
@@ -86,4 +109,5 @@ def load(environment: Mapping[str, str]) -> Settings:
         master_key_file=key,
         master_key_is_external=external is not None,
         postgresql=_postgresql(environment.get(DATABASE_URL)),
+        public_url=_public_url(environment.get(PUBLIC_URL)),
     )

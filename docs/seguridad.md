@@ -1,6 +1,6 @@
 # Seguridad y modelo de amenazas
 
-Estado: `PROPUESTA`. Describe controles **previstos**, con la etapa en que llegan; hoy solo existe la parte de A-14 que no publica ([prueba](../tests/test_supply_chain.py)). Para avisar de un fallo, [SECURITY.md](../SECURITY.md).
+Estado: `PROPUESTA`. Describe controles **previstos**, con la etapa en que llegan; **Hecho** marca lo que ya tiene código y prueba; de A-14 existe la parte que no publica ([prueba](../tests/test_supply_chain.py)). Para avisar de un fallo, [SECURITY.md](../SECURITY.md).
 
 ## Qué se protege
 
@@ -54,7 +54,8 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 | A-10 | Falsear el consumo | Costo y tokens nunca se aceptan de la petición; el identificador de usuario es informativo | 0.1 |
 | A-11 | Datos locales que salen a un proveedor externo | Frontera de datos ([ADR-10](decisiones.md#adr-10)) | 0.3 |
 | A-12 | Escalar de organización a plataforma | Nadie concede permisos que no tiene; los roles de plataforma no llegan de fuera | 0.4 |
-| A-13 | Apropiarse de la instancia al arrancar | Sin usuario ni contraseña por defecto; código de un uso; un solo propietario aunque haya intentos simultáneos | 0.1 |
+| A-13 | Apropiarse de la instancia al arrancar | Sin usuario ni contraseña por defecto; código de un uso; un solo propietario aunque haya intentos simultáneos. **Hecho** en servicios y terminal ([pruebas](../tests/test_installation.py)); falta la pantalla | 0.1 |
+| A-24 | Adivinar la contraseña o robar la sesión de la consola | Límite por cuenta y por dirección; misma respuesta exista o no la cuenta; identificador nuevo al entrar; caducidad fija; cookie sin acceso desde scripts. **Hecho** ([pruebas](../tests/test_access.py)) | 0.1 |
 | A-14 | Dependencia, escáner o acción de CI maliciosa | Fijado por hash, digest y SHA; el escáner corre sin credenciales; publicación aparte, con identidad efímera y procedencia firmada | 0.0 |
 | A-15 | Caché que devuelve la respuesta de otro | Sin caché hasta la 1.5. Clave con organización, proyecto, permisos y parámetros; desactivada por defecto | 1.5 |
 | A-16 | Respuesta del modelo que ejecuta código en la consola | El playground la muestra como texto; CSP sin scripts en línea | 0.4 |
@@ -109,5 +110,7 @@ Llegan en la 1.3 y son **una capa más, no una garantía**: una detección de in
 - Quien controla el servidor o la clave maestra lo ve todo.
 - El proveedor recibe el contenido y aplica sus propias políticas.
 - Sin OpenID Connect no hay segundo factor en la consola ([ADR-15](decisiones.md#adr-15)).
+- Quien conozca el correo del propietario puede bloquearle la entrada 15 minutos a base de fallos. `kronllm recover-owner` la desbloquea.
+- Quien lea la base puede usar las sesiones abiertas: se guardan sin cifrar, como hace Django.
 - KronLLM está pensado para una red privada o tras un proxy con TLS, no para exponer la consola a Internet.
 - Ninguna persona ajena al proyecto ha revisado este diseño.

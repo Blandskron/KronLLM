@@ -29,6 +29,7 @@ class Purpose(StrEnum):
     """Lista cerrada: cada uso nuevo tiene su clave."""
 
     PROVIDER_CREDENTIAL = "provider-credential"
+    DJANGO = "django"  # firma las sesiones de la consola; no cifra nada
 
 
 class CannotOpen(Exception):

@@ -39,10 +39,10 @@ contract = [
 
 # Listas de permitidos: nada ajeno al producto entra en los paquetes.
 [tool.hatch.build.targets.wheel]
-packages = ["config", "core", "gateway", "protocol", "providers", "tenancy"]
+packages = ["access", "config", "core", "gateway", "installation", "protocol", "providers", "tenancy"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["config", "core", "gateway", "protocol", "providers", "tenancy"]
+only-include = ["access", "config", "core", "gateway", "installation", "protocol", "providers", "tenancy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -60,11 +60,11 @@ target-version = "py314"
 select = ["B", "DJ", "E", "F", "I", "PT", "RUF", "S", "SIM", "UP", "W"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S108", "S603", "S607"]
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607"]
 "deploy/**" = ["S603", "S607"]
 # Las escribe Django.
 "*/migrations/*" = ["E501", "I001", "RUF012"]
-"tests/kronllm_test_settings.py" = ["F403"]
+"tests/kronllm_test_settings.py" = ["F403", "F405"]
 
 [tool.mypy]
 files = ["."]

@@ -46,3 +46,16 @@ def test_metadata_identifies_the_build() -> None:
     assert labels["version"] == IMAGE.partition(":")[2]
     assert labels["licenses"] == "Apache-2.0"
     assert labels["revision"] != "unknown"
+
+
+def test_prepares_an_instance_and_keeps_its_files_private() -> None:
+    script = "kronllm migrate && kronllm setup-code 2>/dev/null && stat -c %a /data/*"
+    volume = ["--tmpfs=/data:uid=10001,mode=0700", "--env=KRONLLM_DATA_DIR=/data"]
+    command = ["docker", "run", "--rm", *HARDENED, *volume, "--entrypoint=sh", IMAGE, "-c", script]
+
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", check=False)
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines[2]) == 34
+    assert set(lines[3:]) == {"600"}

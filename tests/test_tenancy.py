@@ -7,11 +7,16 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
+from django.contrib.sessions.models import Session
 from django.core.management import call_command
 from django.db import IntegrityError, connection, models, transaction
 from django.db.models import ProtectedError
 from django.test.utils import CaptureQueriesContext
 
+from access.models import AttemptCounter, User
+from installation.models import Installation
 from tenancy.models import Organization, OrganizationOwned, Project
 from tenancy.scope import UnscopedQuery
 from tenancy.services import default_organization, default_project
@@ -20,7 +25,15 @@ ROOT = Path(__file__).parent.parent
 pytestmark = pytest.mark.django_db
 
 # Tablas que no son de ningún cliente. Añadir una exige decir aquí por qué.
-PLATFORM: set[type[models.Model]] = {Organization}
+PLATFORM: set[type[models.Model]] = {
+    Organization,
+    User,  # una persona puede estar en varias; su lugar en cada una será un rol (T4-01)
+    Session,  # es de una persona
+    AttemptCounter,  # cuenta antes de saber quién es
+    Installation,  # de la instancia
+    # Vienen con «django.contrib.auth» y no se usan: aquí los permisos los decide «access».
+    *(Group, Permission, ContentType),
+}
 # Código que cruza organizaciones a propósito.
 ACROSS: set[str] = {"tenancy/scope.py"}
 

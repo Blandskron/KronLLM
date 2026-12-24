@@ -1,8 +1,10 @@
 # Lista de permitidos: lo que no aparece aquí no llega a la construcción.
 *
+!access
 !config
 !core
 !gateway
+!installation
 !protocol
 !providers
 !tenancy
