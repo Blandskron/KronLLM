@@ -44,6 +44,7 @@ from protocol.reading import (
     as_optional_text,
     as_text,
     dumps,
+    label,
     loads,
 )
 from providers.ids import safe
@@ -226,13 +227,13 @@ def _read_block(entry: Object, losses: Losses) -> Block | None:
     if kind in WHOLE:
         return Opaque(ORIGIN, entry)
     if kind not in KEPT:
-        losses.add(f"bloque {kind}", Effect.CONTEXT)
+        losses.add(f"bloque {label(kind)}", Effect.CONTEXT)
         return None
     kept: Object = {key: entry[key] for key in KEPT[kind] if entry.get(key)}
     known = {"type", *BLOCK_FIELDS[kind], *KEPT[kind]}
     for key, value in entry.items():
         if value is not None and key not in known:
-            losses.add(f"{kind}.{key}", Effect.CONTEXT)
+            losses.add(f"{kind}.{label(key)}", Effect.CONTEXT)
     extensions = {ORIGIN: kept} if kept else {}
     if kind == "text":
         return Text(as_text(entry.get("text"), "content.text"), extensions)
@@ -315,7 +316,7 @@ class StreamDecoder:
                 return [Finished(stop, self._raw_stop, usage, tuple(self._losses))]
             case "error":
                 failure = as_object(data.get("error"), "error")
-                raise UpstreamError(as_text(failure.get("type"), "error.type"))
+                raise UpstreamError(failure.get("type"))
             case "ping":
                 return [Heartbeat()]
         # Un tipo nuevo no es un error: la política de versiones avisa de que llegarán.

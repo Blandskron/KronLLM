@@ -12,7 +12,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 | P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E1. Mientras, la marca `blandskron` |
 | P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub, hoy desactivados. `develop` ya existe | Cerrar T0-03 |
 | P-04 | Cuentas de prueba con tope de gasto en los proveedores | Cerrar T0-06 con respuestas grabadas; pruebas reales de E1 y E2 |
-| P-05 | Repositorio `blandskron/kronllm` en Docker Hub y autorización para publicar | Fin de E1 |
+| P-05 | Descripción del [repositorio de Docker Hub](https://hub.docker.com/r/blandskron/kronllm), que pide tu cuenta. La `0.0.0`, sin funciones, se publicó con tu autorización el 2026-12-23, desde `main` y a mano: con SBOM, sin firma | Publicar la 0.1 |
 
 ## ADR-01
 
@@ -117,6 +117,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Porque** comprobar el gasto después deja que cien peticiones simultáneas lo superen todas.
 - **Coste:** una escritura por petición con presupuesto, y reservas mayores que el gasto final. Sin `max_tokens` se reserva el máximo configurado del alias.
 - **Límite declarado:** es un control, no una factura. La factura es la del proveedor.
+- **Costo por respuesta aprobada** ([T8-08](../ROADMAP.md#e8-prompts-y-evaluaciones)): el precio por token no dice qué modelo sale más barato si el barato falla más. Necesita evaluaciones; hasta entonces, la estrategia por costo compara solo precios y lo dice.
 
 ## ADR-12
 
@@ -130,9 +131,9 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 **Credenciales cifradas con AES-256-GCM y clave maestra fuera de la base; claves de API solo como hash.**
 
-- **Cifrado** con `cryptography`, clave por propósito derivada con HKDF y contexto autenticado: tabla, fila y organización. Un cifrado copiado a otra fila no se abre.
+- **Cifrado** con `cryptography`, clave por propósito derivada con HKDF y contexto autenticado: tabla, fila, campo y organización. Un cifrado copiado a otra fila no se abre.
 - **Claves de API:** SHA-256. Basta porque las genera KronLLM con al menos 256 bits aleatorios; un hash lento añadiría latencia sin proteger más.
-- **La clave maestra** nace en el volumen o se monta como secreto. Se puede rotar. Sin ella, una copia de la base no revela credenciales y **tampoco se recupera**: la guía de copia lo dice primero.
+- **La clave maestra** nace en el volumen, al instalar, o se monta como secreto. Nunca se crea otra al no encontrarla. Se puede rotar. Sin ella, una copia de la base no revela credenciales y **tampoco se recupera**: la guía de copia lo dice primero.
 - **Gestores externos** (Vault y los de cada nube): después de la 1.0, tras la misma interfaz.
 
 ## ADR-14
@@ -150,6 +151,8 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Porque** segundo factor, passkeys, invitaciones y recuperación ya están en KronIAM. Repetirlos aquí crearía un segundo sistema de identidad.
 - **Consecuencia:** sin OIDC no hay segundo factor. La consola lo advierte y la guía de producción exige OIDC o red privada.
 - **El propietario local permanece** como acceso de emergencia si cae el proveedor de identidad.
+- **La contraseña se guarda con scrypt**, el de Django: N=2¹⁴, r=8, p=5, una de las opciones de [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), leída el 2026-12-23. Argon2id es su primera elección, pero añade una dependencia para proteger una sola cuenta. Si se cambia, Django recalcula la huella al entrar.
+- **Se usa `django.contrib.auth`** para sesión y contraseñas. Trae tablas de permisos y grupos que quedan vacías de uso: aquí los permisos los decide `access`.
 - **Descartado:** depender de KronIAM para arrancar; importar su código como biblioteca.
 
 ## ADR-16
@@ -190,3 +193,34 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Qué encaja:** un servidor MCP de solo lectura que consulte modelos, consumo y estado; y, como experimento, un proxy de servidores MCP registrados, con permisos por clave.
 - **A2A:** nada que ofrecer mientras KronLLM no sea un agente. Los agentes que hablen A2A lo usan como cualquier aplicación.
 - **Revisar si** dos consumidores reales piden gobernar herramientas desde el mismo sitio que los modelos.
+
+## ADR-21
+
+**Un suelo de la organización que nadie por debajo rebaja, y plantillas encima.**
+
+- **Porque** «vale el más restrictivo» no basta si cada proyecto decide qué restringe: falta quien fije el mínimo.
+- **Cómo:** el suelo es obligatorio para toda la organización. Proyecto, alias y clave solo **endurecen**: listas permitidas que se cruzan, topes que se quedan con el menor, reglas que se suman. La petición no opina ([ADR-19](#adr-19)).
+- **Si un guardrail falla o tarda de más, se bloquea.** Dejar pasar se declara regla a regla; en el suelo, solo quien administra la organización. Cada vez se cuenta en una métrica y consta en el registro.
+- **Los filtros del proveedor no cuentan como control:** cambian sin avisar y un modelo local puede no tener ninguno.
+- **Coste:** un servicio de detección caído detiene las peticiones que lo exigen. Es lo que significa exigirlo.
+- **Sigue siendo una capa más, no una garantía.** Permisos, presupuesto y frontera de datos no dependen de ella.
+- **Cuándo:** el suelo de modelos, topes y frontera llega en la 0.4; los guardrails, lo primero después de la 1.0. Lo decidió el propietario el 2026-12-23: adelantarlos sumaba 55 puntos antes de tener una versión estable.
+
+## ADR-22
+
+**KronLLM comprueba una respuesta; no busca documentos ni la reescribe.**
+
+- **Porque** que una cita exista se comprueba con código, sin otro modelo, y sirve a cualquier aplicación. Buscar los documentos es RAG, y queda fuera del [alcance](arquitectura.md#alcance).
+- **Cómo:** solo en la API nativa y si se pide. La aplicación envía sus documentos con identificador; la respuesta sigue un esquema plano (`is_answerable`, `answer`, `cited_doc_ids`). `/v1` no cambia: un campo añadido ahí rompería la compatibilidad.
+- **Dos niveles que no se confunden.** Que la cita existe es un hecho. Que respalda lo dicho es una estimación de otro modelo: cuesta dinero, se equivoca y se publica con sus errores.
+- **Abstenerse es una respuesta válida,** no un fallo: no abre un corte ni se reintenta.
+- **Descartado:** imponerlo a toda petición; corregir la respuesta en silencio.
+
+## ADR-23
+
+**KronLLM no reordena el prompt para aprovechar la caché del proveedor.**
+
+- **Porque** el orden cambia lo que el modelo responde, y el razonamiento firmado de Anthropic está ligado a lo que lo precede ([hechos](investigacion.md#hechos-que-condicionan-el-diseño)). Lo estable primero y lo variable al final es trabajo de la aplicación, o de una plantilla de [E8](../ROADMAP.md#e8-prompts-y-evaluaciones).
+- **Lo que sí hace:** conserva el orden recibido, mantiene cada conversación en su despliegue, pide la caché donde el proveedor lo exige y enseña cuánto se leyó, cuánto se escribió y si compensó.
+- **Apagada por defecto donde hay que pedirla:** escribir cuesta más que no usarla (1,25 veces en Anthropic, o 2 durante una hora). Con prefijos que no se repiten, pierde dinero.
+- **Un descuento no es un ahorro:** el 90 o 95 % se aplica a los tokens **leídos** de caché, a partir de un tamaño mínimo; no a la factura.

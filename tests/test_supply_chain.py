@@ -8,7 +8,9 @@ import pytest
 ROOT = Path(__file__).parent.parent
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 FILES = [*WORKFLOWS, ROOT / "Dockerfile", *sorted((ROOT / "deploy").glob("*.py"))]
-IMAGE = re.compile(r"(?:zricethezav/gitleaks|aquasec/trivy|ghcr\.io/astral-sh/uv|\bpython):\d\S*")
+IMAGE = re.compile(
+    r"(?:zricethezav/gitleaks|aquasec/trivy|ghcr\.io/astral-sh/uv|\bpython|\bpostgres):\d\S*"
+)
 
 
 def name(path: Path) -> str:

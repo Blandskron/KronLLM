@@ -16,7 +16,7 @@ from protocol.model import (
     Usage,
     finished,
 )
-from protocol.reading import ProtocolError
+from protocol.reading import Json, ProtocolError, label
 
 
 class Interrupted(ProtocolError):
@@ -32,9 +32,9 @@ class UpstreamError(ProtocolError):
     ``kind`` es su código. Su mensaje no se guarda: puede llevar datos de la cuenta.
     """
 
-    def __init__(self, kind: str) -> None:
+    def __init__(self, kind: Json) -> None:
         super().__init__("el proveedor informó de un error durante la respuesta")
-        self.kind = kind
+        self.kind = label(kind)
 
 
 @dataclass(frozen=True, slots=True)
