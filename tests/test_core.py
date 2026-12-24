@@ -285,3 +285,34 @@ def test_a_whole_rotation(settings: Settings) -> None:
     assert error.value.key_id == old.current.id
     with pytest.raises(MasterKeyError):
         master_key.retire(settings, old.current.id)
+
+
+# --- Dirección pública
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://llm.example.com", "https://llm.example.com"),
+        ("https://LLM.example.com:8443/", "https://llm.example.com:8443"),
+        ("http://[::1]:8070", "http://[::1]:8070"),
+    ],
+)
+def test_the_public_address_has_one_spelling(tmp_path: Path, value: str, expected: str) -> None:
+    environment = {"KRONLLM_DATA_DIR": str(tmp_path), "KRONLLM_PUBLIC_URL": value}
+
+    assert load(environment).public_url == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("", "llm.example.com", "ftp://a", "https://", "https://*", "https://.example.com"),
+        *("https://a/ruta", "https://a?b=1", f"https://u:{VALUE}@a", "https://a:puerto"),
+    ],
+)
+def test_a_wrong_public_address_stops_the_start(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigurationError) as error:
+        load({"KRONLLM_DATA_DIR": str(tmp_path), "KRONLLM_PUBLIC_URL": value})
+
+    assert VALUE not in str(error.value)

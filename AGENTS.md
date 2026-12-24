@@ -1,6 +1,6 @@
 # Reglas para agentes y colaboradores
 
-**Estado:** entre [E0](ROADMAP.md#e0-cimientos), sin cerrar, y [E1](ROADMAP.md#e1-primer-recorrido). Hay herramientas, CI, imagen, el modelo canónico con sus traducciones, el cifrado y la organización por defecto; ninguna función todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
+**Estado:** entre [E0](ROADMAP.md#e0-cimientos), sin cerrar, y [E1](ROADMAP.md#e1-primer-recorrido). Hay herramientas, CI, imagen, el modelo canónico con sus traducciones, el cifrado, la organización por defecto y el propietario con su sesión, sin pantallas; ninguna función para aplicaciones todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
 
 ## Trabajo
 

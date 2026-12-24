@@ -1,6 +1,6 @@
 # Roadmap de KronLLM
 
-**Estado:** E0 sin cerrar y E1 empezada, sin funciones todavía. **Siguiente:** T1-03 y, en un equipo sin otra carga, T0-05. Sin fechas: no hay velocidad medida. Los puntos son Fibonacci relativos, **no horas ni compromisos**.
+**Estado:** E0 sin cerrar y E1 empezada, sin funciones todavía. **Siguiente:** T1-04 y, en un equipo sin otra carga, T0-05. Sin fechas: no hay velocidad medida. Los puntos son Fibonacci relativos, **no horas ni compromisos**.
 
 ## Orden
 
@@ -86,7 +86,7 @@ El 2026-12-23 se contrastó el diseño con una matriz de seguridad, veracidad, c
 
 - **Objetivo observable:** una persona ajena levanta la imagen, registra Ollama u OpenAI, crea una clave y recibe una respuesta en streaming con el SDK de OpenAI.
 - **Depende de:** E0. **Riesgo:** construir de más; un alias tiene aquí un solo destino.
-- **Hecho:** T1-01 ([pruebas](tests/test_core.py)) y T1-02 ([pruebas](tests/test_tenancy.py)). **Empezada:** T1-08, solo la [validación de la petición](tests/test_compatible_api.py).
+- **Hecho:** T1-01 ([pruebas](tests/test_core.py)), T1-02 ([pruebas](tests/test_tenancy.py)) y T1-03 ([instalación](tests/test_installation.py), [sesión](tests/test_access.py)), sin pantallas: son de T1-10. **Empezada:** T1-08, solo la [validación de la petición](tests/test_compatible_api.py).
 
 | ID | Tarea | Depende | Criterios de aceptación | Pts |
 |---|---|---|---|---|
