@@ -31,7 +31,7 @@ flowchart LR
   E9 --> E12
 ```
 
-Hasta la 1.0 el orden es fijo. Después, E9 va primero, por la [auditoría](#prioridades-de-la-auditoría) (P-06); el resto se elige **por demanda**. E7 a E11 no dependen entre sí, salvo tareas señaladas.
+Hasta la 1.0 el orden es fijo. Después, E9 va primero ([ADR-21](docs/decisiones.md#adr-21)); el resto se elige **por demanda**. E7 a E11 no dependen entre sí, salvo tareas señaladas.
 
 **Lo mínimo útil es E1.** Cumple el [criterio de éxito](#criterio-de-éxito) con un proveedor. Si hubiera que parar, cada etapa deja un producto que funciona.
 

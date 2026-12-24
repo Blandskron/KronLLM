@@ -13,7 +13,6 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 | P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub, hoy desactivados. `develop` ya existe | Cerrar T0-03 |
 | P-04 | Cuentas de prueba con tope de gasto en los proveedores | Cerrar T0-06 con respuestas grabadas; pruebas reales de E1 y E2 |
 | P-05 | Descripción del [repositorio de Docker Hub](https://hub.docker.com/r/blandskron/kronllm), que pide tu cuenta. La `0.0.0`, sin funciones, se publicó con tu autorización el 2026-12-23, desde `main` y a mano: con SBOM, sin firma | Publicar la 0.1 |
-| P-06 | Guardrails: primeros después de la 1.0, como propone el roadmap, o antes. Adelantarlos suma 55 puntos al camino hasta la 1.0 | Ordenar E9 |
 
 ## ADR-01
 
@@ -203,6 +202,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Los filtros del proveedor no cuentan como control:** cambian sin avisar y un modelo local puede no tener ninguno.
 - **Coste:** un servicio de detección caído detiene las peticiones que lo exigen. Es lo que significa exigirlo.
 - **Sigue siendo una capa más, no una garantía.** Permisos, presupuesto y frontera de datos no dependen de ella.
+- **Cuándo:** el suelo de modelos, topes y frontera llega en la 0.4; los guardrails, lo primero después de la 1.0. Lo decidió el propietario el 2026-12-23: adelantarlos sumaba 55 puntos antes de tener una versión estable.
 
 ## ADR-22
 
