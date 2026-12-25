@@ -2,7 +2,7 @@
 # requires-python = ">=3.14,<3.15"
 # dependencies = [
 #     "aiohttp==3.14.5",
-#     "django==5.2.9",
+#     "django==5.2.20",
 #     "fastapi==0.168.4",
 #     "httptools==0.9.0",
 #     "httpx==0.29.0",
@@ -305,7 +305,7 @@ def role(*arguments: str) -> list[str]:
 
 def pin(name: str) -> None:
     if sys.platform != "linux":
-        raise SystemExit("Solo Linux: usa la imagen de uv, como en docs/decisiones.md")
+        raise SystemExit("Solo Linux: en otro sistema, dentro de un contenedor con uv")
     os.sched_setaffinity(0, {CORES[name]})
 
 

@@ -70,7 +70,7 @@ El 2026-12-23 se contrastó el diseño con una matriz de seguridad, veracidad, c
 
 - **Objetivo observable:** un cambio que rompe tipos, dependencias o imagen no se puede fusionar.
 - **Riesgo:** alargarla. No incluye ninguna función.
-- **Hecho:** T0-01, T0-02 ([prueba](tests/test_architecture.py)), T0-04 ([imagen](tests/test_image.py), [control](deploy/check_image.py)) y T0-07 ([simulador](tests/upstream.py)). **A medias:** T0-03, con la [CI](.github/workflows/ci.yml) en marcha y sin proteger las ramas (P-03); y T0-06, con el [modelo](docs/arquitectura.md#modelo-canónico) probado con ejemplos publicados, no con respuestas grabadas (P-04). **Pendiente:** T0-05.
+- **Hecho:** T0-01, T0-02 ([prueba](tests/test_architecture.py)), T0-04 ([imagen](tests/test_image.py), [control](deploy/check_image.py)) y T0-07 ([simulador](tests/upstream.py)). **A medias:** T0-03, con la [CI](.github/workflows/ci.yml) en marcha y sin proteger las ramas (P-03); y T0-06, con el [modelo](docs/arquitectura.md#modelo-canónico) probado con ejemplos publicados, no con respuestas grabadas (P-04). **Pendiente:** T0-05, con el [programa de medida](tests/bench_data_plane.py) escrito y sin resultados válidos.
 
 | ID | Tarea | Depende | Criterios de aceptación | Pts |
 |---|---|---|---|---|
