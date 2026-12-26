@@ -1,6 +1,10 @@
 # Reglas para agentes y colaboradores
 
-**Estado:** entre [E0](ROADMAP.md#e0-cimientos), sin cerrar, y [E1](ROADMAP.md#e1-primer-recorrido). Hay herramientas, CI, imagen, el modelo canónico con sus traducciones, el cifrado, la organización por defecto y el propietario con su sesión, sin pantallas; ninguna función para aplicaciones todavía. Lee también la [arquitectura](docs/arquitectura.md) y las [decisiones](docs/decisiones.md).
+> Esto es para **cambiar** KronLLM. Si te han pedido **usarlo desde otro proyecto**, sigue [docs/integrar.md](docs/integrar.md).
+
+**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión y salida de red protegida. **No hay servidor** ni pantallas. **Siguiente:** T1-05.
+
+**Dónde mirar:** qué falta, en el [roadmap](ROADMAP.md); cómo encaja, en la [arquitectura](docs/arquitectura.md); por qué, en las [decisiones](docs/decisiones.md).
 
 ## Trabajo
 
@@ -10,7 +14,8 @@
 4. Ramas y commits, según [CONTRIBUTING](CONTRIBUTING.md). Nadie sube directamente a `main` ni a `develop`.
 5. No publiques imágenes ni versiones, ni cambies otros repositorios, sin autorización del propietario.
 6. Comprueba en la documentación oficial cada dato de un proveedor (parámetros, precios, límites) y anota su fecha. No lo escribas de memoria.
-7. No añadas un documento si cabe en uno existente. Al terminar una tarea, actualiza su documento y `CHANGELOG.md` si algo se nota.
+7. No añadas un documento si cabe en uno existente. Al terminar una tarea, pásala a «Hecho» en el roadmap con su prueba, y actualiza su documento y `CHANGELOG.md` si algo se nota.
+8. Lo que cambie para quien integra se cambia también en [docs/integrar.md](docs/integrar.md), que solo dice lo que funciona hoy.
 
 ## Reglas que no se rompen
 
@@ -35,7 +40,7 @@
 - Ninguna credencial, clave, prompt ni respuesta aparece en registros, trazas, errores o pruebas.
 - Un modelo local no pasa a uno externo salvo que el alias lo declare.
 - Nada se reintenta después de enviar contenido al cliente, ni cuando pudo cobrarse.
-- Toda salida de red pasa por la capa protegida de `core`.
+- Toda salida de red pasa por [core/net.py](core/net.py). Ningún otro archivo importa `socket`, `ssl` ni un cliente HTTP.
 - Ninguna regla de seguridad usa `assert`. Sin usuarios, claves ni secretos por defecto.
 - Criptografía y protocolos, solo con bibliotecas establecidas.
 - Ni un modelo ni un prompt conceden permisos. Un guardrail es una capa más.
@@ -67,7 +72,7 @@ uv run python deploy/check_image.py kronllm:<versión>
 - **Una tabla nueva** hereda de `OrganizationOwned` o se justifica en `PLATFORM` ([pruebas](tests/test_tenancy.py)). Su migración: `python -m django makemigrations`, con `DJANGO_SETTINGS_MODULE=kronllm_test_settings` y `tests` en `PYTHONPATH`.
 - **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin.
 - **Traducir nunca pierde en silencio:** lo que no cabe se añade a `Losses` y a la [tabla](docs/arquitectura.md#modelo-canónico). Los ejemplos de [tests/published](tests/published) son los que publica cada proveedor; no se editan.
-- **Los documentos se prueban:** enlaces, tareas citadas y suma de puntos del roadmap.
+- **Los documentos se prueban:** enlaces, tareas citadas, dependencias del roadmap y campos del manual.
 
 ## Estilo
 

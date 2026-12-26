@@ -7,6 +7,7 @@ las llamadas reales.
 """
 
 import json
+import ssl
 import sys
 import threading
 from collections import deque
@@ -110,8 +111,9 @@ UNPREPARED = error(500, "sin_respuesta_preparada")
 class Upstream:
     """Lo que ve la prueba: respuestas por preparar y peticiones recibidas."""
 
-    def __init__(self, port: int) -> None:
-        self.url = f"http://127.0.0.1:{port}"
+    def __init__(self, port: int, scheme: str = "http") -> None:
+        self.port = port
+        self.url = f"{scheme}://127.0.0.1:{port}"
         self.requests: list[Request] = []
         self.disconnected = threading.Event()  # quien leía se fue antes del final
         self.closing = threading.Event()
@@ -193,9 +195,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def running() -> Iterator[Upstream]:
+def running(tls: ssl.SSLContext | None = None) -> Iterator[Upstream]:
     with _Server(("127.0.0.1", 0), _Handler) as server:
-        server.upstream = upstream = Upstream(server.server_address[1])
+        if tls:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        scheme = "https" if tls else "http"
+        server.upstream = upstream = Upstream(server.server_address[1], scheme)
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         try:
