@@ -35,7 +35,10 @@ PLATFORM: set[type[models.Model]] = {
     *(Group, Permission, ContentType),
 }
 # Código que cruza organizaciones a propósito.
-ACROSS: set[str] = {"tenancy/scope.py"}
+ACROSS: set[str] = {
+    "tenancy/scope.py",
+    "catalog/services.py",  # la clave maestra es una para toda la instancia
+}
 
 
 @pytest.fixture

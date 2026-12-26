@@ -49,6 +49,7 @@ SECRET_KEY, *SECRET_KEY_FALLBACKS = _signing_keys(KRONLLM)
 DATABASES = {"default": _database(KRONLLM)}
 INSTALLED_APPS = [
     "access",
+    "catalog",
     "installation",
     "tenancy",
     "django.contrib.auth",

@@ -14,7 +14,7 @@ ALLOWED: dict[str, set[str]] = {
     "audit": {"core"},
     "tenancy": {"core", "audit"},
     "access": {"core", "audit", "tenancy"},
-    "catalog": {"core", "audit", "tenancy", "access"},
+    "catalog": {"core", "audit", "tenancy", "access", "providers"},
     "providers": {"core", "protocol"},
     "routing": {"core", "protocol"},
     "usage": {"core", "audit", "tenancy", "access", "catalog", "protocol"},
@@ -35,6 +35,7 @@ PURE = {"core", "protocol", "providers", "routing"}
 EXTERNAL: dict[str, set[str]] = {
     "core": {"anyio", "cryptography", "httpcore2"},
     "access": {"django"},
+    "catalog": {"django"},
     "config": {"django"},
     "installation": {"django"},
     "tenancy": {"django"},

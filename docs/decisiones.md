@@ -129,7 +129,7 @@ Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar
 
 **Credenciales cifradas con AES-256-GCM y clave maestra fuera de la base; claves de API solo como hash.**
 
-- **Cifrado** con `cryptography`, clave por propósito derivada con HKDF y contexto autenticado: tabla, fila, campo y organización. Un cifrado copiado a otra fila no se abre.
+- **Cifrado** con `cryptography`, clave por propósito derivada con HKDF y contexto autenticado: tabla, fila, campo y organización. Un cifrado copiado a otra fila no se abre. En una credencial, el campo es la dirección del proveedor: cambiarla en la base tampoco sirve para enviarla a otro servidor.
 - **Claves de API:** SHA-256. Basta porque las genera KronLLM con al menos 256 bits aleatorios; un hash lento añadiría latencia sin proteger más.
 - **La clave maestra** nace en el volumen, al instalar, o se monta como secreto. Nunca se crea otra al no encontrarla. Se puede rotar. Sin ella, una copia de la base no revela credenciales y **tampoco se recupera**: la guía de copia lo dice primero.
 - **Gestores externos** (Vault y los de cada nube): después de la 1.0, tras la misma interfaz.
@@ -191,7 +191,7 @@ Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar
 - **Cómo:** `kronllm.toml` declara proveedores y alias; `kronllm apply` lo aplica, y repetirlo no cambia nada. `kronllm keys create` escribe la clave, y solo la clave, para guardarla sin enseñarla.
 - **El archivo nunca contiene una credencial,** solo la ruta donde está. Así puede ir al repositorio.
 - **Quién puede:** quien ejecuta órdenes en el servidor, como en `create-owner`. No hace falta propietario hasta que exista la consola.
-- **Ojo:** hoy `migrate` crea una clave maestra si falta y no hay propietario ([código](../installation/services.py)). Con credenciales ya guardadas las dejaría ilegibles: T1-14 lo cambia.
+- **Sin propietario también hay algo que perder:** `migrate` no repone una clave maestra perdida si ya hay credenciales ([prueba](../tests/test_catalog.py)).
 - **TOML** porque lo lee la biblioteca estándar de Python; YAML añadiría una dependencia.
 - **Coste:** hay dos formas de cambiar lo mismo. Usan los mismos servicios, y la consola enseñará qué viene del archivo.
 - **Decidido** el 2026-12-26. Antes, la 0.1 exigía la consola.

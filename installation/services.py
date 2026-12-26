@@ -12,6 +12,7 @@ from django.utils import timezone
 from access.limits import Limit, reset, spend
 from access.models import User
 from access.services import NewUser, create_owner
+from catalog import services as catalog
 from core import master_key
 from core.master_key import MasterKeyMissing
 from installation.models import Installation
@@ -50,9 +51,34 @@ def prepare() -> None:
     try:
         master_key.load(settings.KRONLLM)
     except MasterKeyMissing:
-        if settings.KRONLLM.master_key_is_external or is_installed():
+        something = is_installed() or catalog.has_credentials()
+        if settings.KRONLLM.master_key_is_external or something:
             raise
         master_key.create(settings.KRONLLM)
+
+
+def rotate_master_key() -> bool:
+    """Cambia la clave maestra y vuelve a cifrar todo. Si se corta, repetirlo la termina.
+
+    Devuelve si retiró la anterior; una clave externa la quita quien la gestiona.
+    """
+    with transaction.atomic(durable=True):
+        catalog.lock()
+        # Con más de una, ya hay una rotación empezada: otra clave nueva no la terminaría.
+        if len(master_key.load(settings.KRONLLM).keys) == 1:
+            master_key.rotate(settings.KRONLLM)
+        catalog.renew_credentials()
+    if settings.KRONLLM.master_key_is_external:
+        return False
+    # Aparte y después: hasta que la base no confirma, la anterior hace falta.
+    with transaction.atomic(durable=True):
+        catalog.lock()
+        if catalog.renew_credentials():
+            raise InstallationError("queda algo cifrado con la clave anterior: repite la orden")
+        _, *old = master_key.load(settings.KRONLLM).keys
+        for key in old:
+            master_key.retire(settings.KRONLLM, key.id)
+    return True
 
 
 # --- Código de instalación

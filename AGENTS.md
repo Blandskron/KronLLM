@@ -2,7 +2,7 @@
 
 > Esto es para **cambiar** KronLLM. Si te han pedido **usarlo desde otro proyecto**, sigue [docs/integrar.md](docs/integrar.md).
 
-**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión y salida de red protegida. **No hay servidor** ni pantallas. **Siguiente:** T1-05.
+**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión, salida de red protegida y proveedores con su credencial y sus alias. **No hay servidor** ni pantallas. **Siguiente:** T1-07.
 
 **Dónde mirar:** qué falta, en el [roadmap](ROADMAP.md); cómo encaja, en la [arquitectura](docs/arquitectura.md); por qué, en las [decisiones](docs/decisiones.md).
 

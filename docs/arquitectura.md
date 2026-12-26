@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red) y el [primer arranque](#primer-arranque-y-sesión). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión) y el [alta de proveedores](#alta-de-un-proveedor). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -40,7 +40,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `audit` | Eventos de administración | `core` |
 | `tenancy` | Organización, proyecto, aplicación, membresía | `core`, `audit` |
 | `access` | Usuarios, sesión, roles, claves de API, decisión única de permiso | `core`, `audit`, `tenancy` |
-| `catalog` | Proveedor, credencial, modelo, despliegue, alias, capacidades, precios | `core`, `audit`, `tenancy`, `access` |
+| `catalog` | Proveedor, credencial, modelo, despliegue, alias, capacidades, precios | `core`, `audit`, `tenancy`, `access`, `providers` |
 | `providers` | Adaptadores: canónico ↔ protocolo del proveedor. Puro | `core`, `protocol` |
 | `routing` | Elegir despliegue, reintentar, cortar. Trabaja sobre la instantánea. Puro | `core`, `protocol` |
 | `usage` | Consumo, costo, presupuestos y límites | `core`, `protocol`, `audit`, `tenancy`, `access`, `catalog` |
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local y la sesión, `installation`, con el primer propietario, y `protocol`, `providers` y `gateway`, solo con la traducción: nada envía peticiones todavía.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local y la sesión, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, solo con la traducción: lo único que se envía es la prueba de conexión.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -71,7 +71,8 @@ Un archivo, por defecto `master.key` en la carpeta de datos ([código](../core/m
 
 - **No se acepta en una variable de entorno:** se vería al inspeccionar el contenedor.
 - **Si falta, KronLLM se detiene.** Solo la crea la instalación: generar otra escondería que lo guardado ya no se abre.
-- **Rotar:** se añade una clave nueva, se vuelve a cifrar cada fila y se retira la vieja. Hoy existen las piezas; la orden que recorre las filas llega con las credenciales, en T1-05.
+- **Rotar:** `kronllm rotate-master-key` añade una clave nueva, vuelve a cifrar cada credencial y retira la vieja. Si se corta, repetirla la termina. Cierra las sesiones de la consola, y las copias anteriores siguen necesitando la clave de entonces.
+- **Con una clave externa,** pon la nueva en la primera línea del archivo, deja la vieja debajo, ejecuta la misma orden y quita la vieja.
 
 ### Salida de red
 
@@ -98,7 +99,7 @@ No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en
 
 | Orden | Hace |
 |---|---|
-| `kronllm migrate` | Prepara o actualiza la base. La primera vez, crea la clave maestra; con propietario ya creado, nunca |
+| `kronllm migrate` | Prepara o actualiza la base. La primera vez, crea la clave maestra; con propietario o credenciales ya guardadas, nunca |
 | `kronllm setup-code` | Da un código para crear al propietario desde el navegador. Sirve una vez, dura 30 minutos y anula el anterior |
 | `kronllm create-owner --email …` | Crea al propietario sin navegador |
 | `kronllm recover-owner` | Cambia su contraseña, desbloquea la cuenta y cierra sus sesiones |
@@ -108,6 +109,32 @@ No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en
 - **Intentos:** 10 por cuenta y 50 por dirección cada 15 minutos; 10 para el código, en toda la instancia. Se cuentan en la base, antes de comprobar nada. En IPv6 cuenta la red `/64`.
 - **La sesión** dura 12 horas desde que se entra, se use o no. Cambiar la contraseña o desactivar la cuenta la cierra. Toda página exige sesión salvo que declare lo contrario.
 - **Falta** la pantalla: llega en T2-10. Tras un proxy, todas las visitas parecerán venir de él hasta que el servidor sepa leer la dirección real.
+
+### Alta de un proveedor
+
+Hoy son servicios ([código](../catalog/services.py), [pruebas](../tests/test_catalog.py)); la orden que los usa es `kronllm apply`, en T1-14.
+
+| Tipo | Dirección | Credencial |
+|---|---|---|
+| `openai`, `groq` | La conocida, salvo que se dé otra | Obligatoria |
+| `ollama`, `openai-compatible` | Hay que darla; suele acabar en `/v1` | Opcional |
+
+- **La credencial entra por un archivo,** en UTF-8 y sin nada más dentro. Se cifra, se puede sustituir y ninguna orden la enseña.
+- **Está atada a su proveedor y a su dirección.** Al cambiar la dirección hay que volver a darla, y quien altere la base sin la clave maestra no puede enviarla a otro servidor.
+- **Un alias lleva a un modelo de un proveedor.** Cambiar adónde lleva no toca las aplicaciones.
+- **Todavía no se borran** proveedores ni alias: se sustituyen.
+
+**Probar la conexión** pide la lista de modelos, que no genera nada. Solo ocurre cuando alguien lo pide, y el resultado dice qué mirar:
+
+| Resultado | Qué pasa |
+|---|---|
+| `ok` | Responde; trae los modelos que ofrece |
+| `credential` | Rechaza la credencial, o no puede listar modelos |
+| `address` | Dirección no permitida, o ahí no hay una API compatible |
+| `unreachable` | No se puede conectar |
+| `unavailable` | Responde con un error, limita las peticiones o no termina |
+
+Un compatible que no tenga `/models` da `address` aunque funcione.
 
 ## Una petición
 
@@ -220,7 +247,7 @@ El adaptador **prepara**; quien envía es el núcleo. Así la protección de red
 Tres formas de añadir un proveedor, de menos a más trabajo:
 
 1. **Por configuración:** uno compatible con OpenAI, sin código.
-2. **Un perfil** en el repositorio: un archivo con dirección, cabeceras y diferencias conocidas, y su prueba.
+2. **Un perfil** en [providers/profiles.py](../providers/profiles.py): dirección y diferencias conocidas, y su prueba.
 3. **Un adaptador:** traducción propia. Uno externo se instala en una **imagen derivada**, nunca desde la consola.
 
 ## Capacidades
@@ -293,8 +320,8 @@ Los importes son decimales exactos, nunca coma flotante, y cada uno dice de dón
 | **Organization**, **Project** | Existe siempre una de cada por defecto. Toda fila de cliente lleva `organization`, no nula, desde la primera migración. Consultarla sin decir cuál es un error, también en producción ([código](../tenancy/scope.py)) |
 | **Application** | Identidad de servicio de un proyecto. No es una persona ni entra en la consola |
 | **ApiKey** | `kllm_<prefijo>_<secreto>`. Se enseña una vez; solo se guarda su hash. Alcances, alias permitidos, caducidad y límites. Rotar deja convivir dos durante un plazo |
-| **Provider** | De la instancia o de una organización. La dirección la fija un administrador, nunca una petición |
-| **Credential** | Cifrada. Se sustituye; no se vuelve a leer |
+| **Provider** | De una organización; compartirlo entre varias se decidirá en E4. La dirección la fija un administrador, nunca una petición |
+| **Credential** | Una por proveedor, cifrada. Se sustituye; no se vuelve a enseñar |
 | **Deployment** | Un modelo en un proveedor con una credencial. Lleva frontera de datos, región y límites |
 | **Alias** | Nombre estable que usan las aplicaciones, con revisiones: publicar crea una y volver atrás es elegir otra |
 | **RequestRecord**, **Attempt** | Metadatos, consumo, costo y decisión. Nunca secretos; contenido, solo si el proyecto lo activa |

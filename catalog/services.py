@@ -1,0 +1,189 @@
+"""Proveedores, credenciales y alias. Los usan la terminal y, después, la consola.
+
+Todo cambio pasa por ``lock``: sin él, una rotación de la clave maestra podría dejar una credencial
+cifrada con la clave que está retirando.
+"""
+
+import re
+from pathlib import Path
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import QuerySet
+
+from catalog.models import Alias, Credential, Provider
+from core import master_key
+from core.cipher import CannotOpen, Cipher, Place, Purpose
+from core.net import NetworkError, destination
+from core.secret import Secret
+from providers.profiles import PROFILES
+from tenancy.models import Organization
+
+NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
+MODEL = re.compile(r"[\x21-\x7e]{1,200}")
+CREDENTIAL = re.compile(r"[\x21-\x7e]+")
+MAX_CREDENTIAL = 8192
+MAX_URL = 500
+
+
+class CatalogError(Exception):
+    """Su texto se puede enseñar. No repite lo escrito: pudo ser una clave fuera de su sitio."""
+
+
+def lock() -> None:
+    """Un cambio a la vez en toda la instancia, hasta que acabe la transacción.
+
+    Lo que dependa de la clave maestra se lee **después**. SQLite ya serializa las escrituras.
+    """
+    Organization.objects.select_for_update(no_key=True).get(is_default=True)
+
+
+# --- Alta
+
+
+def read_credential(path: Path) -> Secret[str]:
+    """De un archivo: como argumento o variable quedaría a la vista."""
+    try:
+        with path.open("rb") as file:
+            data = file.read(MAX_CREDENTIAL + 1)
+    except OSError, ValueError:
+        # Sin la ruta: hay quien pega ahí la propia clave.
+        raise CatalogError("no se puede leer el archivo de la credencial") from None
+    try:
+        text = data.decode("utf-8-sig").strip()
+    except UnicodeDecodeError:
+        # Lo que escribe «>» en Windows PowerShell 5.1 es UTF-16.
+        raise CatalogError("el archivo de la credencial debe ser texto en UTF-8") from None
+    if len(data) > MAX_CREDENTIAL or not CREDENTIAL.fullmatch(text):
+        raise CatalogError("el archivo de la credencial debe contener solo la credencial")
+    return Secret(text)
+
+
+def _name(value: str) -> str:
+    if not NAME.fullmatch(value):
+        raise CatalogError(
+            "un nombre lleva minúsculas sin acentos, cifras, punto, guion y guion bajo: 63 como "
+            "mucho, y empieza por letra o cifra"
+        )
+    return value
+
+
+def _base_url(value: str) -> str:
+    """Una sola escritura por dirección, sin barra final."""
+    try:
+        address = destination(value, settings.KRONLLM.private_providers)
+    except NetworkError as error:
+        raise CatalogError(str(error)) from None
+    if "?" in address.target or len(value) > MAX_URL:
+        raise CatalogError(f"la dirección no lleva parámetros ni pasa de {MAX_URL} caracteres")
+    return address.url.rstrip("/")
+
+
+def save_provider(
+    organization: Organization,
+    name: str,
+    kind: str,
+    *,
+    base_url: str | None = None,
+    credential: Secret[str] | None = None,
+) -> Provider:
+    """Lo crea o lo cambia. Sin ``credential``, y en la misma dirección, conserva la que tenga."""
+    _name(name)
+    if (profile := PROFILES.get(kind)) is None:
+        raise CatalogError(f"el tipo de proveedor debe ser uno de: {', '.join(PROFILES)}")
+    if (chosen := base_url or profile.base_url) is None:
+        raise CatalogError(f"un proveedor «{kind}» necesita su dirección, que suele acabar en /v1")
+    url = _base_url(chosen)
+    with transaction.atomic():
+        lock()
+        provider = Provider.objects.in_organization(organization).filter(name=name).first()
+        provider = provider or Provider(organization=organization, name=name)
+        stored = _credentials(provider).exists()
+        if credential is None and stored and provider.base_url != url:
+            # Enviar la guardada a otro servidor sería regalársela.
+            raise CatalogError("al cambiar la dirección hay que volver a dar la credencial")
+        if credential is None and not stored and profile.needs_credential:
+            raise CatalogError(f"un proveedor «{kind}» necesita credencial")
+        provider.kind, provider.base_url = kind, url
+        provider.save()
+        if credential is not None:
+            sealed = _cipher().seal(credential, _place(provider))
+            Credential.objects.in_organization(organization).update_or_create(
+                provider=provider, defaults={"organization": organization, "sealed": sealed}
+            )
+    return provider
+
+
+def save_alias(organization: Organization, name: str, *, provider: str, model: str) -> Alias:
+    """Lo crea o cambia adónde lleva. Las aplicaciones no se enteran."""
+    _name(name)
+    if not MODEL.fullmatch(model):
+        raise CatalogError("el modelo se escribe como lo llama su proveedor, sin espacios")
+    with transaction.atomic():
+        lock()
+        target = find_provider(organization, provider)
+        alias, _ = Alias.objects.in_organization(organization).update_or_create(
+            name=name,
+            defaults={"provider": target, "model": model},
+            create_defaults={"organization": organization, "provider": target, "model": model},
+        )
+    return alias
+
+
+def find_provider(organization: Organization, name: str) -> Provider:
+    found = Provider.objects.in_organization(organization).filter(name=name).first()
+    if found is None:
+        raise CatalogError("no hay ningún proveedor con ese nombre")
+    return found
+
+
+# --- Credenciales
+
+
+def _credentials(provider: Provider) -> QuerySet[Credential]:
+    organization = provider.organization
+    return Credential.objects.in_organization(organization).filter(provider_id=provider.pk)
+
+
+def _cipher() -> Cipher:
+    return Cipher(master_key.load(settings.KRONLLM), Purpose.PROVIDER_CREDENTIAL)
+
+
+def _place(provider: Provider) -> Place:
+    """Atada también a la dirección: quien altere la base no puede enviarla a otro servidor."""
+    organization = str(provider.organization_id)
+    return Place("catalog.credential", str(provider.pk), provider.base_url, organization)
+
+
+def open_credential(provider: Provider) -> Secret[str] | None:
+    """Solo para llamar al proveedor. Ninguna pantalla ni orden la enseña."""
+    with transaction.atomic():
+        lock()
+        if (row := _credentials(provider).first()) is None:
+            return None
+        try:
+            return _cipher().open(row.sealed, _place(provider))
+        except CannotOpen as error:
+            raise _unreadable(provider, error) from None
+
+
+def _unreadable(provider: Provider, error: CannotOpen) -> CatalogError:
+    return CatalogError(f"credencial de «{provider.name}»: {error}. Se arregla volviendo a darla")
+
+
+def has_credentials() -> bool:
+    return Credential.objects.across_organizations().exists()
+
+
+def renew_credentials() -> int:
+    """Pasa todas a la clave maestra actual, dentro de ``lock``. Devuelve cuántas cambió."""
+    cipher, renewed = _cipher(), 0
+    for row in Credential.objects.across_organizations().select_related("provider"):
+        try:
+            sealed = cipher.renew(row.sealed, _place(row.provider))
+        except CannotOpen as error:
+            raise _unreadable(row.provider, error) from None
+        if sealed is not None:
+            Credential.objects.across_organizations().filter(pk=row.pk).update(sealed=sealed)
+            renewed += 1
+    return renewed

@@ -42,10 +42,10 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 
 | ID | Amenaza | Control previsto | Versión |
 |---|---|---|---|
-| A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila ([ADR-13](decisiones.md#adr-13)). Una credencial no se vuelve a mostrar. **Hecho** el [cifrado](../tests/test_core.py); falta usarlo | 0.1 |
+| A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila y dirección ([ADR-13](decisiones.md#adr-13)). Una credencial no se vuelve a mostrar. **Hecho** ([cifrado](../tests/test_core.py), [credenciales y rotación](../tests/test_catalog.py)) | 0.1 |
 | A-02 | Fuga por registros, errores, trazas o depuración | Tipo «secreto» que no se imprime; error del proveedor traducido; prueba que siembra un secreto y lo busca en toda salida. **Hecho** que un nombre de campo o código ajeno no se repita ([prueba](../tests/test_canonical.py)) y que la salida de red no enseñe credenciales ni contenido ([prueba](../tests/test_net.py)) | 0.1 |
 | A-03 | Inyección SQL u omisión de la autenticación | Solo ORM en el camino de acceso; clave buscada en la instantánea por prefijo y hash comparado en tiempo constante; fuzzing de cabeceras | 0.1 |
-| A-04 | SSRF por la dirección de un proveedor | La fija un administrador. Sin redirecciones, IP resuelta y fijada en la conexión, metadatos de nube y enlace local siempre bloqueados. Redes privadas, solo si las autoriza quien instala. **Hecho** en la capa de red ([pruebas](../tests/test_net.py)); nada la usa todavía | 0.1 |
+| A-04 | SSRF por la dirección de un proveedor | La fija un administrador. Sin redirecciones, IP resuelta y fijada en la conexión, metadatos de nube y enlace local siempre bloqueados. Redes privadas, solo si las autoriza quien instala. **Hecho** en la capa de red ([pruebas](../tests/test_net.py)); de momento solo la usa la prueba de conexión | 0.1 |
 | A-05 | Destino, credencial o política en la petición | Lista cerrada de campos ([ADR-19](decisiones.md#adr-19)) | 0.1 |
 | A-06 | Interpretar dos veces el mismo cuerpo de forma distinta | Se analiza una vez y todo decide sobre el resultado. Solo `application/json`, sin claves repetidas | 0.1 |
 | A-07 | Leer o usar datos de otra organización | Consultas siempre acotadas; prueba de cruce que recorre todas las rutas con otra organización. **Hecho** lo primero ([pruebas](../tests/test_tenancy.py)); aún no hay rutas | 0.1 base, 0.4 completa |
