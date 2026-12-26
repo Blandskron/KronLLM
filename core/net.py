@@ -123,6 +123,16 @@ class Address:
     def place(self) -> str:
         return place(self.host, self.port)
 
+    @property
+    def authority(self) -> str:
+        """Sin el puerto cuando es el habitual, como en la cabecera ``Host``."""
+        default = 443 if self.scheme == "https" else 80
+        return self.place.removesuffix(f":{default}") if self.port == default else self.place
+
+    @property
+    def url(self) -> str:
+        return f"{self.scheme}://{self.authority}{self.target}"
+
 
 def place(host: str, port: int) -> str:
     """``servidor:puerto``, como se escribe en ``KRONLLM_PRIVATE_PROVIDERS``."""
@@ -148,6 +158,17 @@ def parse(url: str) -> Address:
         raise wrong
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     return Address(parts.scheme, host, port or (443 if parts.scheme == "https" else 80), target)
+
+
+def destination(url: str, private: frozenset[str]) -> Address:
+    """La dirección, si se puede registrar. Su IP se comprueba después, al conectar."""
+    address = parse(url)
+    if address.scheme != "https" and address.place not in private:
+        raise Blocked(
+            f"{address.place} no usa https: solo se permite en la red propia, y autorizado en "
+            "KRONLLM_PRIVATE_PROVIDERS"
+        )
+    return address
 
 
 def _real(ip: IP) -> IP:
@@ -248,10 +269,8 @@ class _Guarded(httpcore2.AsyncNetworkBackend):
 
 
 def _headers(request: Request, address: Address) -> list[tuple[bytes, bytes]]:
-    default = 443 if address.scheme == "https" else 80
-    host = address.place.removesuffix(f":{default}") if address.port == default else address.place
     sent = {
-        "Host": host,
+        "Host": address.authority,
         "User-Agent": "KronLLM",
         # Comprimidos, unos kilobytes pueden ser gigabytes.
         "Accept-Encoding": "identity",
@@ -336,13 +355,8 @@ class Outbound:
     @asynccontextmanager
     async def send(self, request: Request, timeouts: Timeouts) -> AsyncIterator[Reply]:
         """Envía una vez. Al salir se corta la conexión si la respuesta no se leyó entera."""
-        address = parse(request.url)
+        address = destination(request.url, self._private)
         where = address.place
-        if address.scheme != "https" and where not in self._private:
-            raise Blocked(
-                f"{where} no usa https: solo se permite en la red propia, y autorizado en "
-                "KRONLLM_PRIVATE_PROVIDERS"
-            )
         url = httpcore2.URL(
             scheme=address.scheme, host=address.host, port=address.port, target=address.target
         )

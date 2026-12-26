@@ -76,6 +76,16 @@ def _recover_owner(email: str | None, password_file: Path | None) -> None:
     print(f"Contraseña cambiada y sesiones cerradas: {user.email}")
 
 
+def _rotate_master_key() -> None:
+    from installation.services import rotate_master_key
+
+    if rotate_master_key():
+        print("Clave maestra cambiada, con las credenciales cifradas de nuevo.")
+        print("Haz otra copia: las anteriores solo se abren con la clave de entonces.")
+    else:
+        print("Las credenciales usan la primera clave del archivo. Ya puedes quitar las demás.")
+
+
 def _parser() -> argparse.ArgumentParser:
     # Con abreviaturas, «--password X» valdría por «--password-file X».
     parser = argparse.ArgumentParser(
@@ -100,6 +110,7 @@ def _parser() -> argparse.ArgumentParser:
     recover = order("recover-owner", "Pone otra contraseña al propietario y cierra sus sesiones.")
     recover.add_argument("--email", help="hace falta si hay varios")
     password(recover)
+    order("rotate-master-key", "Cambia la clave maestra y vuelve a cifrar las credenciales.")
     return parser
 
 
@@ -113,6 +124,8 @@ def _run(options: argparse.Namespace) -> None:
             _create_owner(options.email, options.name, options.password_file)
         case "recover-owner":
             _recover_owner(options.email, options.password_file)
+        case "rotate-master-key":
+            _rotate_master_key()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -139,11 +152,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from django.db import OperationalError, ProgrammingError
 
     from access.services import AccessError
+    from catalog.services import CatalogError
     from installation.services import InstallationError
 
     try:
         _run(options)
-    except (Mistake, ConfigurationError, AccessError, InstallationError) as error:
+    except (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError) as error:
         return _fail(str(error))
     except ValidationError as error:
         return _fail(" ".join(error.messages))
