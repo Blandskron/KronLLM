@@ -81,6 +81,32 @@ def test_the_database_address_is_taken_apart(tmp_path: Path) -> None:
     assert "a@b" not in repr(server)
 
 
+def private(folder: Path, value: str) -> frozenset[str]:
+    environment = {"KRONLLM_DATA_DIR": str(folder), "KRONLLM_PRIVATE_PROVIDERS": value}
+    return load(environment).private_providers
+
+
+def test_private_providers_are_a_list_of_servers(tmp_path: Path) -> None:
+    assert load({"KRONLLM_DATA_DIR": str(tmp_path)}).private_providers == frozenset()
+    assert private(tmp_path, "") == frozenset()
+    assert private(tmp_path, "Ollama:11434, [::1]:8000,10.0.0.5:80,") == {
+        "ollama:11434",
+        "[::1]:8000",
+        "10.0.0.5:80",
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["ollama", "ollama:0", "ollama:x", "*:80", "http://ollama:80", "a:80/x", f"u:{VALUE}@a:80"],
+)
+def test_a_private_provider_needs_server_and_port(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigurationError, match="servidor:puerto") as error:
+        private(tmp_path, f"ollama:11434,{value}")
+
+    assert VALUE not in str(error.value)
+
+
 # --- Secretos
 
 

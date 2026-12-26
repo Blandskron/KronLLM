@@ -1,15 +1,13 @@
 # Decisiones de arquitectura
 
-Todas están en estado `PROPUESTA` hasta que su código exista, y son reversibles hasta entonces. **Revisar si** dice qué hecho obligaría a reabrirlas. Para apartarte de una, cámbiala aquí con el motivo.
+Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar: hazlo aquí, con el motivo. **Revisar si** dice qué hecho obligaría a reabrirla. Al final, los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan.
 
 ## Pendientes del propietario
-
-En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 | ID | Decisión | Hace falta para |
 |---|---|---|
 | P-01 | Confirmar Apache-2.0 ([ADR-18](#adr-18)) | Aceptar contribuciones |
-| P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E1. Mientras, la marca `blandskron` |
+| P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E2. Mientras, la marca `blandskron` |
 | P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub, hoy desactivados. `develop` ya existe | Cerrar T0-03 |
 | P-04 | Cuentas de prueba con tope de gasto en los proveedores | Cerrar T0-06 con respuestas grabadas; pruebas reales de E1 y E2 |
 | P-05 | Descripción del [repositorio de Docker Hub](https://hub.docker.com/r/blandskron/kronllm), que pide tu cuenta. La `0.0.0`, sin funciones, se publicó con tu autorización el 2026-12-23, desde `main` y a mano: con SBOM, sin firma | Publicar la 0.1 |
@@ -25,7 +23,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 ## ADR-02
 
-**Django 5.2 LTS para el plano de control; FastAPI para el de datos.** Pendiente de confirmar con el spike T0-05.
+**Django 5.2 LTS para el plano de control; FastAPI para el de datos.** Se construye así desde la 0.1; la medida T0-05 lo confirma o lo cambia antes de la 1.0. Dejó de frenar la 0.1 el 2026-12-26: el framework solo vive en `gateway`, y esperar dejaba sin servidor a todo lo demás.
 
 | Opción | A favor | En contra |
 |---|---|---|
@@ -56,9 +54,11 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 ## ADR-05
 
-**Adaptadores propios sobre `httpx`. Ni LiteLLM ni los SDK de los proveedores.**
+**Adaptadores propios sobre `httpcore2`. Ni LiteLLM ni los SDK de los proveedores.**
 
-- **Porque** el adaptador es el producto: decide qué se pierde al traducir. KronCode llegó a lo mismo por tamaño y auditoría. LiteLLM trae 27 dependencias directas y su historial de 2026 está en [investigación](investigacion.md#el-caso-litellm).
+- **Porque** el adaptador es el producto: decide qué se pierde al traducir. KronCode llegó a lo mismo por tamaño y auditoría. LiteLLM trae 27 dependencias directas y en 2026 sufrió dos versiones maliciosas en PyPI y una [inyección SQL sin autenticar](https://github.com/BerriAI/litellm/security/advisories/GHSA-r75f-5x8p-qvmc).
+- **`httpcore2` y no `httpx`,** como decía esta decisión hasta el 2026-12-26. Es la capa de conexiones de [`httpx2`](https://github.com/pydantic/httpx2), la continuación de `httpx` que mantiene Pydantic. Permite comprobar la IP al abrir la conexión por una interfaz pública, y conserva el nombre en la URL: cambiarlo por la IP haría que dos servidores con la misma compartieran una conexión validada para uno solo. Solo la usa [core/net.py](../core/net.py).
+- **Coste de bajar un nivel:** las cabeceras y los errores los escribe KronLLM. Arrastra `anyio`, `h11`, `idna` y `truststore`; esta última no se usa.
 - **Descartados los SDK:** cada uno trae sus reintentos, tiempos y cliente HTTP, que chocarían con los nuestros y ocultarían intentos cobrados.
 - **Coste:** hay que seguir los cambios de cada proveedor. Lo acotan los perfiles, las pruebas de contrato con respuestas grabadas y una ejecución periódica contra las API reales.
 - **Excepción:** firmas y tokens (SigV4, cuentas de servicio) usan la biblioteca oficial del proveedor. Criptografía propia, no.
@@ -74,16 +74,15 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Descartado:** Responses como formato interno: aún es una especificación joven y muchos proveedores solo ofrecen su variante sin estado.
 - **Validado en T0-06, en parte:** [tabla de pérdidas](arquitectura.md#modelo-canónico), con ejemplos publicados por los proveedores y los tipos de sus SDK. **Ningún modelo real ha aceptado aún una firma devuelta**: faltan cuentas de prueba (P-04).
 - **Cambiar de proveedor a mitad de un turno con herramientas** funciona, pero el modelo nuevo no ve el razonamiento anterior. Gemini exige una firma y se le envía la que Google documenta para historiales ajenos, y que desaconseja salvo necesidad.
-- **Por decidir en T2-06:** Google llama *legacy* a `generateContent` y recomienda su Interactions API, que guarda las conversaciones salvo `store: false`. Sus pasos parecen caber en estos bloques; es una lectura, no una prueba.
+- **Por decidir en T2-07:** Google llama *legacy* a `generateContent` y recomienda su Interactions API, que guarda las conversaciones salvo `store: false`. Sus pasos parecen caber en estos bloques; es una lectura, no una prueba.
 
 ## ADR-07
 
-**Tres superficies: `/v1` compatible, `/kron/v1` nativa y `/api/v1` de administración.**
+**`/v1` compatible con OpenAI para las aplicaciones; `/api/v1` para administrar.**
 
-- **Porque** la compatible no puede crecer sin dejar de serlo. La nativa expresa requisitos, ruta y costo sin campos escondidos.
-- **Orden:** la compatible llega en 0.1. La nativa se publica experimental en 0.3 y se congela en 1.0.
+- **Porque** es lo que ya hablan los SDK, los frameworks y los proyectos Kron: no hay que aprender nada nuevo ni instalar una biblioteca propia.
 - **Una clave de aplicación nunca abre `/api/v1`**, aunque su dueño sea administrador.
-- **Descartado:** una API nativa distinta por lenguaje; un SDK propio obligatorio.
+- **Aplazada** la API nativa, que diría ruta y costo: después de la 1.0, si alguien la pide.
 
 ## ADR-08
 
@@ -117,7 +116,6 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 - **Porque** comprobar el gasto después deja que cien peticiones simultáneas lo superen todas.
 - **Coste:** una escritura por petición con presupuesto, y reservas mayores que el gasto final. Sin `max_tokens` se reserva el máximo configurado del alias.
 - **Límite declarado:** es un control, no una factura. La factura es la del proveedor.
-- **Costo por respuesta aprobada** ([T8-08](../ROADMAP.md#e8-prompts-y-evaluaciones)): el precio por token no dice qué modelo sale más barato si el barato falla más. Necesita evaluaciones; hasta entonces, la estrategia por costo compara solo precios y lo dice.
 
 ## ADR-12
 
@@ -161,7 +159,7 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 - **Porque** lo periódico (retención, caducidad de reservas, sondas, alertas) es poco y tolera segundos. LiteLLM documenta el problema contrario: cada proceso registraba sus propias tareas.
 - **Cómo:** una fila con arrendamiento elige un solo `worker` activo. Los trabajos se toman con bloqueo de fila y son idempotentes.
-- **Revisar si** los lotes de la 1.4 superan lo que PostgreSQL maneja con holgura, medido.
+- **Revisar si** los trabajos por lotes, después de la 1.0, superan lo que PostgreSQL maneja con holgura, medido.
 
 ## ADR-17
 
@@ -181,46 +179,45 @@ En E0, P-03 impide cerrar T0-03 y P-04, cerrar T0-06.
 
 **La petición no elige destino, credencial ni política. No hay passthrough genérico.**
 
-- **Porque** es el patrón que más se repite en los [avisos ajenos](seguridad.md#lecciones-de-avisos-ajenos): una URL, una credencial o un ajuste interno aceptados en el cuerpo.
+- **Porque** es el patrón que más se repite en los [avisos de LiteLLM](https://github.com/BerriAI/litellm/security/advisories): una URL, una credencial o un ajuste interno aceptados en el cuerpo.
 - **Consecuencia:** un campo desconocido en `/v1` se rechaza o se ignora con aviso; nunca llega a configuración interna.
-- **Coste:** una función nueva de un proveedor no se puede usar hasta que su adaptador la admita. Las conocidas pero no normalizadas se piden en la API nativa, en una lista cerrada por proveedor.
+- **Coste:** una función nueva de un proveedor no se puede usar hasta que su adaptador la admita.
 
-## ADR-20
+## ADR-24
 
-**MCP y A2A como adaptadores opcionales y separados.**
+**Se instala sin pantalla: un archivo y la terminal. La consola viene después.**
 
-- **Porque** KronLLM no ejecuta herramientas ni coordina agentes. En el núcleo, serían su mayor superficie de ataque.
-- **Qué encaja:** un servidor MCP de solo lectura que consulte modelos, consumo y estado; y, como experimento, un proxy de servidores MCP registrados, con permisos por clave.
-- **A2A:** nada que ofrecer mientras KronLLM no sea un agente. Los agentes que hablen A2A lo usan como cualquier aplicación.
-- **Revisar si** dos consumidores reales piden gobernar herramientas desde el mismo sitio que los modelos.
+- **Porque** quien integra KronLLM suele ser un agente, y un asistente en el navegador lo deja parado. Una persona también gana: el archivo se revisa y se guarda con el proyecto.
+- **Cómo:** `kronllm.toml` declara proveedores y alias; `kronllm apply` lo aplica, y repetirlo no cambia nada. `kronllm keys create` escribe la clave, y solo la clave, para guardarla sin enseñarla.
+- **El archivo nunca contiene una credencial,** solo la ruta donde está. Así puede ir al repositorio.
+- **Quién puede:** quien ejecuta órdenes en el servidor, como en `create-owner`. No hace falta propietario hasta que exista la consola.
+- **Ojo:** hoy `migrate` crea una clave maestra si falta y no hay propietario ([código](../installation/services.py)). Con credenciales ya guardadas las dejaría ilegibles: T1-14 lo cambia.
+- **TOML** porque lo lee la biblioteca estándar de Python; YAML añadiría una dependencia.
+- **Coste:** hay dos formas de cambiar lo mismo. Usan los mismos servicios, y la consola enseñará qué viene del archivo.
+- **Decidido** el 2026-12-26. Antes, la 0.1 exigía la consola.
 
-## ADR-21
+## Para después de la 1.0
 
-**Un suelo de la organización que nadie por debajo rebaja, y plantillas encima.**
+Acordado, sin detallar. Las decisiones 20 a 23 estaban aquí; su texto completo está en la historia de Git.
 
-- **Porque** «vale el más restrictivo» no basta si cada proyecto decide qué restringe: falta quien fije el mínimo.
-- **Cómo:** el suelo es obligatorio para toda la organización. Proyecto, alias y clave solo **endurecen**: listas permitidas que se cruzan, topes que se quedan con el menor, reglas que se suman. La petición no opina ([ADR-19](#adr-19)).
-- **Si un guardrail falla o tarda de más, se bloquea.** Dejar pasar se declara regla a regla; en el suelo, solo quien administra la organización. Cada vez se cuenta en una métrica y consta en el registro.
-- **Los filtros del proveedor no cuentan como control:** cambian sin avisar y un modelo local puede no tener ninguno.
-- **Coste:** un servicio de detección caído detiene las peticiones que lo exigen. Es lo que significa exigirlo.
-- **Sigue siendo una capa más, no una garantía.** Permisos, presupuesto y frontera de datos no dependen de ella.
-- **Cuándo:** el suelo de modelos, topes y frontera llega en la 0.4; los guardrails, lo primero después de la 1.0. Lo decidió el propietario el 2026-12-23: adelantarlos sumaba 55 puntos antes de tener una versión estable.
+- **MCP y A2A,** opcionales y separados. KronLLM no ejecuta herramientas ni coordina agentes.
+- **Mínimos de la organización:** un proyecto, un alias o una clave solo los endurecen. Un guardrail que falla o tarda, bloquea.
+- **Citas:** KronLLM puede comprobar que existen; no busca documentos ni corrige la respuesta en silencio.
+- **Caché del proveedor:** KronLLM no reordena el prompt para aprovecharla. El orden cambia lo que el modelo responde.
 
-## ADR-22
+## Hechos de los proveedores
 
-**KronLLM comprueba una respuesta; no busca documentos ni la reescribe.**
+Leídos en su documentación el 2026-12-23. Compruébalos otra vez antes de programar contra ellos.
 
-- **Porque** que una cita exista se comprueba con código, sin otro modelo, y sirve a cualquier aplicación. Buscar los documentos es RAG, y queda fuera del [alcance](arquitectura.md#alcance).
-- **Cómo:** solo en la API nativa y si se pide. La aplicación envía sus documentos con identificador; la respuesta sigue un esquema plano (`is_answerable`, `answer`, `cited_doc_ids`). `/v1` no cambia: un campo añadido ahí rompería la compatibilidad.
-- **Dos niveles que no se confunden.** Que la cita existe es un hecho. Que respalda lo dicho es una estimación de otro modelo: cuesta dinero, se equivoca y se publica con sus errores.
-- **Abstenerse es una respuesta válida,** no un fallo: no abre un corte ni se reintenta.
-- **Descartado:** imponerlo a toda petición; corregir la respuesta en silencio.
-
-## ADR-23
-
-**KronLLM no reordena el prompt para aprovechar la caché del proveedor.**
-
-- **Porque** el orden cambia lo que el modelo responde, y el razonamiento firmado de Anthropic está ligado a lo que lo precede ([hechos](investigacion.md#hechos-que-condicionan-el-diseño)). Lo estable primero y lo variable al final es trabajo de la aplicación, o de una plantilla de [E8](../ROADMAP.md#e8-prompts-y-evaluaciones).
-- **Lo que sí hace:** conserva el orden recibido, mantiene cada conversación en su despliegue, pide la caché donde el proveedor lo exige y enseña cuánto se leyó, cuánto se escribió y si compensó.
-- **Apagada por defecto donde hay que pedirla:** escribir cuesta más que no usarla (1,25 veces en Anthropic, o 2 durante una hora). Con prefijos que no se repiten, pierde dinero.
-- **Un descuento no es un ahorro:** el 90 o 95 % se aplica a los tokens **leídos** de caché, a partir de un tamaño mínimo; no a la factura.
+| Hecho | Consecuencia | Fuente |
+|---|---|---|
+| Anthropic declara que su capa compatible con OpenAI es para probar, no para producción. Ignora `reasoning_effort`, `seed` y `strict` | Adaptador nativo | [compatibilidad](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) |
+| Su API `2026-10-21` retira `temperature`, `top_p` y `top_k`: enviarlos es un 400 | El adaptador declara la pérdida | [versiones](https://platform.claude.com/docs/en/api/versioning) |
+| Con herramientas, el razonamiento debe volver exactamente como llegó | Bloques opacos en el canónico | [errores](https://platform.claude.com/docs/en/api/errors) |
+| Ese razonamiento está ligado a la cuenta y a lo que lo precede | Una conversación conserva su destino; nada reescribe el historial | [razonamiento conservado](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking) |
+| Mientras razona en silencio llegan eventos sin texto; descartarlos provoca tiempos agotados | Se reenvían como actividad | [bloques](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) |
+| Un 429 puede ser momentáneo o un tope de gasto. Un stream puede fallar después de un 200 | Se clasifica el error, no su número | [errores](https://platform.claude.com/docs/en/api/errors) |
+| Gemini 3 y 4 dan 400 si falta la firma de una llamada del turno en curso. Google llama *legacy* a `generateContent` | Firmas en su bloque exacto; protocolo por decidir en T2-07 | [firmas](https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true), [índice](https://aistudio.google.com/llms.txt) |
+| DeepSeek devuelve el razonamiento en `reasoning_content`; vLLM lo renombró a `reasoning` | El nombre del campo es un dato del perfil | [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode), [vLLM](https://github.com/vllm-project/vllm/blob/main/docs/features/reasoning_outputs.md) |
+| La caché es automática en OpenAI y Gemini; en Anthropic hay que pedirla, y escribirla cuesta más que no usarla | Apagada por defecto donde hay que pedirla. El precio distingue lectura y escritura | [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching), [Gemini](https://ai.google.dev/gemini-api/docs/caching), [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
+| Ollama ofrece un subconjunto de la API de OpenAI | Primer proveedor: se prueba sin cuenta ni gasto | [compatibilidad](https://docs.ollama.com/api/openai-compatibility) |

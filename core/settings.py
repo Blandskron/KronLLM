@@ -16,7 +16,8 @@ DATA_DIR = "KRONLLM_DATA_DIR"
 MASTER_KEY_FILE = "KRONLLM_MASTER_KEY_FILE"
 DATABASE_URL = "KRONLLM_DATABASE_URL"
 PUBLIC_URL = "KRONLLM_PUBLIC_URL"
-KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL}
+PRIVATE_PROVIDERS = "KRONLLM_PRIVATE_PROVIDERS"
+KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL, PRIVATE_PROVIDERS}
 HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
 
@@ -45,6 +46,8 @@ class Settings:
     postgresql: PostgreSQL | None
     # Con la que se abre la consola, sin barra final. Sin ella, solo desde el propio equipo.
     public_url: str | None
+    # ``servidor:puerto`` de la red propia a los que se puede llamar, también sin TLS (A-04).
+    private_providers: frozenset[str]
 
 
 def _path(name: str, value: str) -> Path:
@@ -94,6 +97,23 @@ def _public_url(value: str | None) -> str | None:
     return f"{parts.scheme}://{name}{f':{port}' if port else ''}"
 
 
+def _private_providers(value: str) -> frozenset[str]:
+    """Vacía es lo más estricto, así que se admite: ninguna red privada."""
+    found = set()
+    for number, entry in enumerate(filter(None, map(str.strip, value.split(","))), start=1):
+        try:
+            parts = urlsplit(f"//{entry}")
+            host, port = parts.hostname or "", parts.port
+        except ValueError:
+            host, port = "", None
+        if not HOST.fullmatch(host) or not port or parts.netloc != entry or "@" in entry:
+            raise ConfigurationError(
+                f"{PRIVATE_PROVIDERS}: el elemento {number} debe tener la forma servidor:puerto"
+            )
+        found.add(f"[{host}]:{port}" if ":" in host else f"{host}:{port}")
+    return frozenset(found)
+
+
 def load(environment: Mapping[str, str]) -> Settings:
     unknown = sorted(name for name in environment if name.startswith(PREFIX) and name not in KNOWN)
     if unknown:
@@ -110,4 +130,5 @@ def load(environment: Mapping[str, str]) -> Settings:
         master_key_is_external=external is not None,
         postgresql=_postgresql(environment.get(DATABASE_URL)),
         public_url=_public_url(environment.get(PUBLIC_URL)),
+        private_providers=_private_providers(environment.get(PRIVATE_PROVIDERS, "")),
     )

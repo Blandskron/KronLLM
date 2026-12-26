@@ -1,67 +1,55 @@
 # KronLLM by BLANDSKRON
 
-**Gateway de modelos de lenguaje, open source y autohospedable.** Una sola API para tus aplicaciones y agentes, con modelos de cualquier proveedor o en tu propio equipo, y con permisos, presupuestos y métricas en el mismo sitio.
+**Una sola puerta a los modelos de lenguaje para todos tus proyectos.** Open source, en tu propio servidor. Tu aplicación habla con KronLLM, y tú decides qué modelo responde: OpenAI, Groq, Ollama en tu equipo o cualquiera compatible.
 
-> **Estado: en construcción. Todavía no hay nada que instalar.** Este repositorio contiene el diseño, las herramientas de desarrollo y el [roadmap](ROADMAP.md). La primera versión utilizable será la 0.1. La [imagen `0.0.0`](https://hub.docker.com/r/blandskron/kronllm) de Docker Hub es solo una muestra: responde a `--version` y `--help`.
+> **En construcción: todavía no se puede usar.** No hay servidor. La [imagen `0.0.0`](https://hub.docker.com/r/blandskron/kronllm) es una muestra que solo responde a `--version` y `--help`. La primera versión útil será la [0.1](ROADMAP.md#e1-un-agente-lo-integra).
 
-## Qué resuelve
+## La idea
 
-Cada aplicación que usa modelos acaba repitiendo lo mismo: guardar la credencial del proveedor, reintentar, cambiar de modelo, contar el gasto y decidir quién puede usar qué. KronLLM lo hace una vez, fuera de la aplicación.
+1. Descargas la imagen, o clonas este repositorio.
+2. Le dices a tu agente: **«integra KronLLM en este proyecto, siguiendo `docs/integrar.md`»**.
+3. Tu aplicación responde. Cambiar de modelo ya no toca su código.
 
 ```mermaid
 flowchart LR
-  A[Tus aplicaciones y agentes] -->|"una API, una clave"| K[KronLLM]
-  K --> O[OpenAI, Anthropic, Gemini…]
+  A[Tus proyectos] -->|"una dirección, una clave"| K[KronLLM]
+  K --> O[OpenAI, Groq, Anthropic, Gemini…]
   K --> L[Ollama, vLLM, LM Studio…]
 ```
 
-Una aplicación usará el SDK de OpenAI de su lenguaje y cambiará dos valores:
+Funcionará con el SDK de OpenAI de cualquier lenguaje, cambiando tres valores:
 
 ```python
-from openai import OpenAI
-
 client = OpenAI(base_url="http://localhost:8070/v1", api_key="kllm_…")
-client.chat.completions.create(
-    model="asistente",  # un alias: el modelo real se elige en KronLLM
-    messages=[{"role": "user", "content": "Hola"}],
-)
+client.chat.completions.create(model="asistente", messages=[{"role": "user", "content": "Hola"}])
 ```
 
-## Principios
+`asistente` es un alias: el modelo real se elige en KronLLM.
 
-- **Un contenedor para empezar.** PostgreSQL y Valkey, solo cuando hagan falta.
-- **Nada en silencio.** Si un parámetro se omite, un modelo cambia o un costo se desconoce, se dice.
-- **Tus datos no salen sin permiso.** Un modelo local nunca pasa a uno externo por su cuenta, y los prompts no se guardan por defecto.
-- **La seguridad no es de pago.** Permisos, auditoría y presupuestos van en el producto.
-- **Independiente.** Funciona sin KronIAM ni ningún otro producto del ecosistema.
+## Qué puedes hacer hoy
 
-No es un framework de agentes, un RAG ni un lugar para la lógica de negocio.
+**Dejar tu proyecto preparado.** Con el [manual](docs/integrar.md), un agente reúne tus llamadas a modelos en tres variables y las prueba con Ollama o tu proveedor actual. Pasar después a KronLLM será cambiar sus valores.
 
-## Versiones previstas
+## Por qué
 
-| Versión | Añade |
-|---|---|
-| 0.1 | Instalar, registrar un proveedor, crear una clave y conversar con streaming |
-| 0.2 | Más proveedores, herramientas, JSON Schema e imágenes |
-| 0.3 | Fallback, balanceo, cortes y límites |
-| 0.4 | Organizaciones, OpenID Connect, presupuestos y panel de consumo |
-| 0.5 | Réplicas, métricas, trazas y Kubernetes |
-| **1.0** | Contrato estable |
-| 1.x | Bedrock, Vertex y Responses; prompts y evaluaciones; guardrails; audio, imágenes y lotes; caché |
+- **La clave del proveedor, en un solo sitio,** cifrada, y no repartida por cada proyecto.
+- **Un contenedor para empezar.** Nada más que instalar.
+- **Nada en silencio.** Si algo no se admite, un modelo cambia o un costo se desconoce, se dice.
+- **Tus datos no salen sin permiso.** Lo local no pasa a externo por su cuenta, y los prompts no se guardan.
+- **Independiente.** Funciona sin ningún otro producto Kron. Sin funciones de pago.
 
-El detalle, con criterios de aceptación, está en el [roadmap](ROADMAP.md).
+No es un framework de agentes ni un RAG.
 
 ## Documentación
 
-| Documento | Responde a |
+| Quieres | Lee |
 |---|---|
-| [Roadmap](ROADMAP.md) | ¿Qué se hace, en qué orden y cuándo se da por terminado? |
-| [Arquitectura](docs/arquitectura.md) | ¿Cómo se organiza y qué contratos ofrece? |
-| [Decisiones](docs/decisiones.md) | ¿Por qué así, qué se descartó y qué falta decidir? |
-| [Seguridad](docs/seguridad.md) | ¿Qué amenazas se consideran y qué no se resuelve? |
-| [Investigación](docs/investigacion.md) | ¿Qué hacen LiteLLM, OpenRouter, Portkey y otros? |
-| [Contribuir](CONTRIBUTING.md) · [reglas para agentes](AGENTS.md) | ¿Cómo se cambia? |
+| Conectar tu proyecto, tú o tu agente | [Integrar](docs/integrar.md) |
+| Saber qué falta y en qué orden | [Roadmap](ROADMAP.md) |
+| Cambiar KronLLM | [AGENTS](AGENTS.md) y [CONTRIBUTING](CONTRIBUTING.md) |
+| Entenderlo por dentro | [Arquitectura](docs/arquitectura.md) y [decisiones](docs/decisiones.md) |
+| Saber qué protege y avisar de un fallo | [Modelo de amenazas](docs/seguridad.md) y [SECURITY](SECURITY.md) |
 
 ## Licencia
 
-[Apache-2.0](LICENSE). Se ofrece tal cual, sin garantías. KronLLM no trae credenciales de ningún proveedor: cada instalación pone las suyas y responde de su uso y de su gasto. Los nombres y logotipos de BLANDSKRON y KronLLM quedan fuera de la licencia ([NOTICE](NOTICE)).
+[Apache-2.0](LICENSE), sin garantías. Cada instalación pone sus credenciales y responde de su gasto. Los nombres y logotipos de BLANDSKRON y KronLLM quedan fuera de la licencia ([NOTICE](NOTICE)).
