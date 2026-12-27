@@ -66,7 +66,47 @@ def chat(text: str = "Hola, mundo") -> Reply:
     return Reply(body=_json({**done, "choices": [choice], "usage": USAGE}))
 
 
-def _delta(delta: dict[str, str], finish: str | None = None) -> bytes:
+CALLS = [("call_1", "get_weather", '{"location":"París"}'), ("call_2", "get_time", "{}")]
+
+
+def _called(name: str, arguments: str) -> dict[str, str]:
+    return {"name": name, "arguments": arguments}
+
+
+def tool_calls() -> Reply:
+    """Dos llamadas a herramientas, sin streaming."""
+    calls = [
+        {"id": id, "type": "function", "function": _called(name, arguments)}
+        for id, name, arguments in CALLS
+    ]
+    message = {"role": "assistant", "content": None, "tool_calls": calls}
+    choice = {"index": 0, "message": message, "finish_reason": "tool_calls"}
+    done = {"id": "sim-1", "object": "chat.completion", "created": 0, "model": "simulado"}
+    return Reply(body=_json({**done, "choices": [choice], "usage": USAGE}))
+
+
+def tool_calls_stream() -> Reply:
+    """Las mismas, con los argumentos partidos."""
+    parts = []
+    for index, (id, name, arguments) in enumerate(CALLS):
+        opened = {"index": index, "id": id, "type": "function", "function": _called(name, "")}
+        parts.append(_delta({"tool_calls": [opened]}))
+        for piece in (arguments[:1], arguments[1:]):
+            grown = {"index": index, "function": {"arguments": piece}}
+            parts.append(_delta({"tool_calls": [grown]}))
+    usage = event({"id": "sim-1", "object": "chat.completion.chunk", "choices": [], "usage": USAGE})
+    ended = [_delta({}, "tool_calls"), usage, b"data: [DONE]\n\n"]
+    return Reply(headers=SSE, chunks=[*parts, *ended])
+
+
+def embeddings(*vectors: object) -> Reply:
+    """Un vector por texto: una lista de números o su base64."""
+    data = [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)]
+    usage = {"prompt_tokens": 7, "total_tokens": 7}
+    return Reply(body=_json({"object": "list", "model": "simulado", "data": data, "usage": usage}))
+
+
+def _delta(delta: Mapping[str, object], finish: str | None = None) -> bytes:
     base = {"id": "sim-1", "object": "chat.completion.chunk", "created": 0, "model": "simulado"}
     return event({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
 
@@ -151,6 +191,8 @@ class _Server(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Sin esto, Windows retiene 0,2 s lo que se escribe en dos veces.
+    disable_nagle_algorithm = True
     server: _Server
 
     def log_message(self, format: str, *args: object) -> None:

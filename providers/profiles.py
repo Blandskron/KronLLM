@@ -14,28 +14,38 @@ from dataclasses import dataclass
 from core.net import Request
 from core.secret import Secret
 from protocol.reading import Malformed, as_list, as_object, as_text, loads
+from providers.adapter import Adapter
+from providers.chat_completions import Dialect
+from providers.compatible import Compatible, headers
 
 
 @dataclass(frozen=True)
 class Profile:
+    adapter: Adapter
     # ``None`` si depende de cada instalación.
     base_url: str | None = None
     needs_credential: bool = False
 
 
+# Su SDK no conoce ``dimensions``: https://github.com/groq/groq-python (2026-12-27).
+GROQ = Dialect("groq", reasoning_field="reasoning", ignores=frozenset({"dimensions"}))
+# Los campos que lee, en https://github.com/ollama/ollama/blob/main/openai/openai.go (2026-12-27).
+OLLAMA = Dialect(
+    "ollama",
+    reasoning_field="reasoning",
+    ignores=frozenset({"tool_choice", "parallel_tool_calls", "strict", "image_url", "detail"}),
+)
+# ``max_tokens`` es lo que documentan LM Studio, Mistral y DeepSeek (2026-12-27), y base64 no es
+# seguro que lo entiendan.
+OTHER = Dialect("compatible", max_tokens_field="max_tokens", base64_vectors=False)
+
 PROFILES: Mapping[str, Profile] = {
-    "openai": Profile("https://api.openai.com/v1", needs_credential=True),
-    "groq": Profile("https://api.groq.com/openai/v1", needs_credential=True),
+    "openai": Profile(Compatible(), "https://api.openai.com/v1", needs_credential=True),
+    "groq": Profile(Compatible(GROQ), "https://api.groq.com/openai/v1", needs_credential=True),
     # No mira la credencial, pero un proxy delante puede pedirla.
-    "ollama": Profile(),
-    "openai-compatible": Profile(),
+    "ollama": Profile(Compatible(OLLAMA)),
+    "openai-compatible": Profile(Compatible(OTHER)),
 }
-
-
-def headers(credential: Secret[str] | None) -> dict[str, str | Secret[str]]:
-    if credential is None:
-        return {}
-    return {"Authorization": Secret(f"Bearer {credential.reveal()}")}
 
 
 def list_models(base_url: str, credential: Secret[str] | None) -> Request:

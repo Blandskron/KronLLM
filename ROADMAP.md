@@ -2,7 +2,7 @@
 
 **La meta:** alguien necesita un modelo de lenguaje en su proyecto, descarga la imagen y le dice a su agente «intégralo». El agente lee [un manual](docs/integrar.md), levanta KronLLM y deja la aplicación respondiendo, sin abrir un navegador.
 
-**Hoy** no se puede: no hay servidor. **Siguiente:** T1-06.
+**Hoy** no se puede: no hay servidor. **Siguiente:** T1-08.
 
 ## Qué falta para llegar
 
@@ -10,7 +10,7 @@ Revisión del 2026-12-26, con el código de KronLLM, KronDocs, KronFlow y KronLe
 
 | Falta | Por qué importa | Dónde |
 |---|---|---|
-| **Un servidor.** Hay cifrado, base de datos, propietario, proveedores, claves de API, traducción a tres protocolos y salida de red, pero nada las une | Sin él no hay nada que integrar | E1 |
+| **Un servidor.** Hay cifrado, base de datos, propietario, proveedores, claves de API, traducción a tres protocolos y envío a lo compatible con OpenAI, pero nada las une | Sin él no hay nada que integrar | E1 |
 | **Instalar sin pantalla.** El plan anterior pasaba por un asistente en el navegador | Un agente no puede usarlo | T1-14 |
 | **JSON.** `response_format` se rechaza | KronLearn lo envía; muchas aplicaciones también | T1-13 |
 | **Un manual que se ejecute solo** en cada cambio | Una guía sin probar deja al agente a medias | T1-15, T1-16 |
@@ -69,12 +69,11 @@ docker compose exec -T kronllm kronllm apply           # lee kronllm.toml: prove
 docker compose exec -T kronllm kronllm keys create app # escribe la clave, y solo la clave
 ```
 
-**Hecho:** T1-01 [configuración y cifrado](tests/test_core.py), T1-02 [organización por defecto](tests/test_tenancy.py), T1-03 [propietario](tests/test_installation.py) y [sesión](tests/test_access.py), T1-04 [salida de red protegida](tests/test_net.py) y T1-05 [proveedores, credenciales y alias](tests/test_catalog.py), las dos con servidores simulados, y T1-07 [claves de API](tests/test_keys.py). De T1-08, la [validación de la petición](tests/test_compatible_api.py).
+**Hecho:** T1-01 [configuración y cifrado](tests/test_core.py), T1-02 [organización por defecto](tests/test_tenancy.py), T1-03 [propietario](tests/test_installation.py) y [sesión](tests/test_access.py), T1-04 [salida de red protegida](tests/test_net.py), T1-05 [proveedores, credenciales y alias](tests/test_catalog.py) y T1-06 [envío a OpenAI, Groq, Ollama y compatibles](tests/test_sending.py), las tres con servidores simulados, y T1-07 [claves de API](tests/test_keys.py). De T1-08, la [validación de la petición](tests/test_compatible_api.py).
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T1-06 | Envío a OpenAI, Groq, Ollama y compatibles | — | Chat, herramientas y embeddings, con y sin streaming; mismas pruebas para los cuatro | M |
-| T1-08 | `kronllm serve` | T1-06 | `/v1/models`, chat y embeddings; cancelar corta al proveedor; límite de tamaño y [cuatro tiempos](docs/arquitectura.md#tiempos-límite); nada se reintenta tras el primer dato; tras rotar la clave maestra, un servidor en marcha sigue abriendo las credenciales; revocar una clave lo corta en 5 s o menos | L |
+| T1-08 | `kronllm serve` | — | `/v1/models`, chat y embeddings; cancelar corta al proveedor; límite de tamaño y [cuatro tiempos](docs/arquitectura.md#tiempos-límite); nada se reintenta tras el primer dato; tras rotar la clave maestra, un servidor en marcha sigue abriendo las credenciales; revocar una clave lo corta en 5 s o menos | L |
 | T1-13 | JSON | T1-08 | `response_format` con `json_object` y `json_schema` llega al proveedor; si el modelo no lo admite, 400 que lo dice | S |
 | T1-12 | Registros y salud | T1-08 | JSON sin secretos ni contenido, probado sembrando uno; `live` y `ready`; `X-Request-Id` propio; cambios administrativos auditados | M |
 | T1-09 | Consumo | T1-08 | Tokens, latencia y resultado por petición, sin contenido; se consulta con una orden | S |

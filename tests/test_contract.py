@@ -13,9 +13,10 @@ from test_canonical import FULL
 from upstream import SSE, Reply, Upstream
 
 from gateway.chat_completions import StreamEncoder, build_response, parse_request
+from protocol.embeddings import Embed
 from protocol.model import Call
 from protocol.reading import wire
-from providers import chat_completions, gemini, messages
+from providers import chat_completions, embeddings, gemini, messages
 from providers.sse import decode
 
 pydantic = pytest.importorskip("pydantic", reason="sin el grupo contract")
@@ -57,6 +58,12 @@ def test_anthropic_accepts_the_shape(call: Call) -> None:
 def test_openai_accepts_the_shape(call: Call) -> None:
     body = chat_completions.build_request(call, "gpt")
     accepted(openai_types.CompletionCreateParamsNonStreaming, body.value)
+
+
+@pytest.mark.parametrize("dimensions", [None, 256])
+def test_openai_accepts_the_shape_of_embeddings(dimensions: int | None) -> None:
+    body = embeddings.build_request(Embed(("uno", "dos"), dimensions), "gpt")
+    accepted(openai.types.EmbeddingCreateParams, body.value)
 
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)

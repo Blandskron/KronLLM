@@ -2,7 +2,7 @@
 
 > Esto es para **cambiar** KronLLM. Si te han pedido **usarlo desde otro proyecto**, sigue [docs/integrar.md](docs/integrar.md).
 
-**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión, salida de red protegida, proveedores con su credencial y sus alias, y claves de API. **No hay servidor** ni pantallas. **Siguiente:** T1-06.
+**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión, salida de red protegida, proveedores con su credencial y sus alias, claves de API y envío de chat y embeddings a lo compatible con OpenAI. **No hay servidor** ni pantallas. **Siguiente:** T1-08.
 
 **Dónde mirar:** qué falta, en el [roadmap](ROADMAP.md); cómo encaja, en la [arquitectura](docs/arquitectura.md); por qué, en las [decisiones](docs/decisiones.md).
 
@@ -70,7 +70,7 @@ uv run python deploy/check_image.py kronllm:<versión>
 
 - **Un módulo nuevo** se añade en `pyproject.toml` y en `.dockerignore`; sus reglas ya están en [tests/architecture.py](tests/architecture.py) y en la tabla de la [arquitectura](docs/arquitectura.md#módulos), que deben coincidir. **Un paquete externo**, en `EXTERNAL`, solo para el módulo que lo usa.
 - **Una tabla nueva** hereda de `OrganizationOwned` o se justifica en `PLATFORM` ([pruebas](tests/test_tenancy.py)). Su migración: `python -m django makemigrations`, con `DJANGO_SETTINGS_MODULE=kronllm_test_settings` y `tests` en `PYTHONPATH`.
-- **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin.
+- **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, herramientas, embeddings, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin.
 - **Traducir nunca pierde en silencio:** lo que no cabe se añade a `Losses` y a la [tabla](docs/arquitectura.md#modelo-canónico). Los ejemplos de [tests/published](tests/published) son los que publica cada proveedor; no se editan.
 - **Los documentos se prueban:** enlaces, tareas citadas, dependencias del roadmap y campos del manual.
 

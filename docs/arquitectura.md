@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor) y las [claves de API](#claves-de-api). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api) y el [envío](#proveedores) a los compatibles con OpenAI. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local, la sesión y las claves de API, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, solo con la traducción: lo único que se envía es la prueba de conexión.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local, la sesión y las claves de API, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, con la traducción y el envío de una llamada a un destino. Nada une todavía una petición con ese envío: es la T1-08.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -240,6 +240,17 @@ Ida y vuelta con el **mismo** proveedor: el turno del asistente vuelve igual que
 | Razonamiento de **otro** proveedor | `context` | `context` | `context` |
 | Límite de salida sin indicar | Igual | Obligatorio: lo pone el catálogo | Igual |
 
+Entre los que hablan Chat Completions también hay diferencias ([perfiles](../providers/profiles.py), [pruebas](../tests/test_sending.py)):
+
+| Se pide | OpenAI | Groq | Ollama | Otro compatible |
+|---|---|---|---|---|
+| `tool_choice` distinto de `auto`, `strict`, una sola llamada a la vez, imagen por dirección | Igual | Igual | `contract`: lo ignora | Igual: no se puede saber |
+| `tool_choice: none` | Igual | Igual | `context`: se envía sin herramientas | Igual |
+| Detalle de una imagen | Igual | Igual | `style` | Igual |
+| Tamaño de los embeddings | Igual | `contract`: no lo documenta | Igual | Igual |
+
+**Groq** puede mezclar el razonamiento con el texto, entre `<think>` y `</think>`, en los modelos que lo hacen por defecto. Pedirlo aparte depende del modelo, así que queda para cuando haya [capacidades](#capacidades).
+
 Al recibir, se declaran como `context` las citas de Gemini y las herramientas que ejecuta el proveedor. Hacia Chat Completions no caben una imagen generada ni los finales `paused`, `failed` y `other`: son un error, no un `stop` falso.
 
 **Consumo.** Anthropic no suma la caché a la entrada y Gemini no suma el razonamiento a la salida. En el canónico, los totales incluyen sus partes, como piden las convenciones de OpenTelemetry; lo no informado es desconocido.
@@ -250,16 +261,16 @@ Al recibir, se declaran como `context` las citas de Gemini y las herramientas qu
 
 Un adaptador traduce en los dos sentidos, clasifica errores y declara qué sabe hacer. No conoce organizaciones, claves de API, presupuestos ni la base de datos.
 
-```python
-class ProviderAdapter(Protocol):
-    protocol: str                                   # "anthropic-messages"
-    def operations(self) -> frozenset[Operation]: ...
-    def prepare(self, call: CanonicalCall, target: Target) -> UpstreamRequest: ...
-    def events(self, stream: ByteStream) -> AsyncIterator[CanonicalEvent]: ...
-    def classify(self, failure: UpstreamFailure) -> FailureKind: ...
-```
+El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien envía es [el núcleo](../gateway/attempt.py). Así la protección de red, los tiempos y los registros no dependen de cada adaptador. Hay uno, para lo compatible con OpenAI.
 
-El adaptador **prepara**; quien envía es el núcleo. Así la protección de red, los tiempos y los registros no dependen de cada adaptador.
+- **Un intento es una petición.** Aquí no se repite nada; el fallo dice de qué clase es y con eso se decidirá si se [reintenta](#qué-se-reintenta).
+- **Lo que rompe el contrato se rechaza antes de enviar,** sin gastar.
+- **Con un 200 empezado, todo fallo pudo cobrarse,** también una respuesta ilegible o con menos vectores que textos.
+- **El texto de error del proveedor no se guarda,** solo su código si son letras y guiones bajos.
+- **Salir de un stream corta la conexión** con el proveedor.
+- **Los embeddings** se piden en base64, que ocupa menos, salvo a un compatible desconocido. Se lee cualquiera de las dos formas.
+
+Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos y usan un **servidor simulado**. Con una credencial válida no se ha probado ninguno, ni con un Ollama real (P-04).
 
 Tres formas de añadir un proveedor, de menos a más trabajo:
 
@@ -282,8 +293,8 @@ Primero se filtra y después se elige: permitido para la clave, dentro de la [fr
 | Fallo | ¿Mismo despliegue? | ¿Otro despliegue? |
 |---|---|---|
 | No se llegó a conectar | Sí | Sí |
-| 429 momentáneo, 503, 529 | Sí, respetando `retry-after` | Sí |
-| 429 por tope de gasto, 401, 403 | No | Sí, y se alerta |
+| 429 momentáneo, 503, 529, 498 de Groq | Sí, respetando `retry-after` | Sí |
+| 429 por tope de gasto, 401, 402, 403 | No | Sí, y se alerta |
 | 500 o 502 recibido | No | Una vez |
 | 408 o 504 recibido, tiempo agotado o conexión cortada tras enviar: **pudo cobrarse** | No | Solo si el alias lo permite |
 | 400, contenido rechazado | No | No |
