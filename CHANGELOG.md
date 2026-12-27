@@ -10,6 +10,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 - Configuración por entorno, clave maestra y cifrado de lo guardado.
 - Salida de red protegida y `KRONLLM_PRIVATE_PROVIDERS`, para autorizar modelos en la red propia.
 - Proveedores, credenciales cifradas y alias, con prueba de conexión, como servicios: la orden para darlos de alta llegará con `kronllm apply`.
+- Claves de API con `kronllm keys create`, `list` y `revoke`: limitadas a unos alias, con caducidad y revocables. Todavía no hay servidor que las reciba.
 - `kronllm rotate-master-key` cambia la clave maestra y vuelve a cifrar las credenciales.
 - Base de datos en SQLite o PostgreSQL, con una organización y un proyecto por defecto.
 - Órdenes `kronllm migrate`, `setup-code`, `create-owner` y `recover-owner`: preparar la instancia, crear a su propietario una sola vez y recuperar su acceso. Sesión con límite de intentos, aún sin pantalla.

@@ -5,8 +5,13 @@ import getpass
 import os
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from access.models import ApiKey
 
 
 class Mistake(Exception):
@@ -86,6 +91,49 @@ def _rotate_master_key() -> None:
         print("Las credenciales usan la primera clave del archivo. Ya puedes quitar las demás.")
 
 
+def _create_key(name: str, aliases: list[str] | None, days: int | None) -> None:
+    from access.keys import create_key
+    from catalog.services import check_aliases
+    from tenancy.services import default_organization
+
+    organization = default_organization()
+    if aliases is not None:
+        check_aliases(organization, aliases)
+    try:
+        lifetime = None if days is None else timedelta(days=days)
+    except OverflowError:
+        raise Mistake("--days es demasiado grande") from None
+    row, key = create_key(organization, name, aliases=aliases, lifetime=lifetime)
+    # Solo la clave va a la salida estándar, para guardarla sin enseñarla.
+    print(key.reveal())
+    print(f"{_describe(row)}. No se puede volver a enseñar.", file=sys.stderr)
+
+
+def _describe(row: ApiKey) -> str:
+    aliases = "todos los alias" if row.aliases is None else ", ".join(row.aliases)
+    until = "no caduca" if row.expires_at is None else f"caduca el {row.expires_at:%Y-%m-%d}"
+    return f"{row}  {row.name}  {row.state}  {aliases}  {until}"
+
+
+def _list_keys() -> None:
+    from access.keys import list_keys
+    from tenancy.services import default_organization
+
+    rows = list(list_keys(default_organization()))
+    for row in rows:
+        print(_describe(row))
+    if not rows:
+        print("Todavía no hay claves: «kronllm keys create».", file=sys.stderr)
+
+
+def _revoke_key(identifier: str) -> None:
+    from access.keys import revoke_key
+    from tenancy.services import default_organization
+
+    row = revoke_key(default_organization(), identifier)
+    print(f"Clave revocada: {row} ({row.name}).")
+
+
 def _parser() -> argparse.ArgumentParser:
     # Con abreviaturas, «--password X» valdría por «--password-file X».
     parser = argparse.ArgumentParser(
@@ -111,6 +159,19 @@ def _parser() -> argparse.ArgumentParser:
     recover.add_argument("--email", help="hace falta si hay varios")
     password(recover)
     order("rotate-master-key", "Cambia la clave maestra y vuelve a cifrar las credenciales.")
+    keys = order("keys", "Claves de API: con ellas entran las aplicaciones.")
+    actions = keys.add_subparsers(dest="action", metavar="acción", required=True)
+
+    def action(name: str, text: str) -> argparse.ArgumentParser:
+        return actions.add_parser(name, help=text, description=text, allow_abbrev=False)
+
+    new = action("create", "Crea una clave y escribe solo la clave. No se puede volver a enseñar.")
+    new.add_argument("name", metavar="aplicación")
+    new.add_argument("--alias", action="append", help="limita la clave a este alias; se repite")
+    new.add_argument("--days", type=int, metavar="DÍAS", help="caduca pasados estos días")
+    action("list", "Enseña las claves, sin su secreto.")
+    revoke = action("revoke", "Anula una clave en 5 segundos o menos.")
+    revoke.add_argument("identifier", metavar="identificador", help="como kllm_…, de «keys list»")
     return parser
 
 
@@ -126,6 +187,14 @@ def _run(options: argparse.Namespace) -> None:
             _recover_owner(options.email, options.password_file)
         case "rotate-master-key":
             _rotate_master_key()
+        case "keys":
+            match options.action:
+                case "create":
+                    _create_key(options.name, options.alias, options.days)
+                case "list":
+                    _list_keys()
+                case "revoke":
+                    _revoke_key(options.identifier)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

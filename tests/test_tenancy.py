@@ -37,6 +37,7 @@ PLATFORM: set[type[models.Model]] = {
 # Código que cruza organizaciones a propósito.
 ACROSS: set[str] = {
     "tenancy/scope.py",
+    "access/keys.py",  # la clave es la que dice de qué organización viene la petición
     "catalog/services.py",  # la clave maestra es una para toda la instancia
 }
 

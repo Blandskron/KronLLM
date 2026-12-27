@@ -5,6 +5,7 @@ cifrada con la clave que está retirando.
 """
 
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 from django.conf import settings
@@ -128,6 +129,15 @@ def save_alias(organization: Organization, name: str, *, provider: str, model: s
             create_defaults={"organization": organization, "provider": target, "model": model},
         )
     return alias
+
+
+def check_aliases(organization: Organization, names: Collection[str]) -> None:
+    """Antes de limitar una clave a unos alias: uno mal escrito la dejaría sin poder usarse."""
+    aliases = Alias.objects.in_organization(organization)
+    known = set(aliases.values_list("name", flat=True))
+    if not set(names) <= known:
+        exist = ", ".join(sorted(known)) or "ninguno todavía"
+        raise CatalogError(f"hay un alias que no existe. Existen: {exist}")
 
 
 def find_provider(organization: Organization, name: str) -> Provider:

@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión) y el [alta de proveedores](#alta-de-un-proveedor). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor) y las [claves de API](#claves-de-api). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local y la sesión, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, solo con la traducción: lo único que se envía es la prueba de conexión.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local, la sesión y las claves de API, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, solo con la traducción: lo único que se envía es la prueba de conexión.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -135,6 +135,23 @@ Hoy son servicios ([código](../catalog/services.py), [pruebas](../tests/test_ca
 | `unavailable` | Responde con un error, limita las peticiones o no termina |
 
 Un compatible que no tenga `/models` da `address` aunque funcione.
+
+### Claves de API
+
+Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../tests/test_keys.py)). Todavía no hay servidor que las reciba.
+
+| Orden | Hace |
+|---|---|
+| `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--days`, caduca |
+| `kronllm keys list` | Identificador, aplicación, estado, alias y caducidad. Nunca el secreto |
+| `kronllm keys revoke kllm_…` | La anula. Admite el identificador o la clave entera, si es lo que se ha filtrado |
+
+- **Se enseña una vez.** La clave es `kllm_<identificador>_<secreto>`, con 256 bits al azar, y solo se guarda su huella.
+- **Sin `--alias` vale para todos,** también los que se creen después. Sin `--days` no caduca.
+- **Cambiarla sin cortes:** crea otra con el mismo nombre, ponla en la aplicación y revoca la anterior.
+- **Revocar tarda 5 segundos como mucho.** El servidor comprobará las claves en memoria y las releerá cada 2. La caducidad se mira en cada petición.
+- **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
+- **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.
 
 ## Una petición
 
@@ -318,8 +335,8 @@ Los importes son decimales exactos, nunca coma flotante, y cada uno dice de dón
 | Entidad | Reglas esenciales |
 |---|---|
 | **Organization**, **Project** | Existe siempre una de cada por defecto. Toda fila de cliente lleva `organization`, no nula, desde la primera migración. Consultarla sin decir cuál es un error, también en producción ([código](../tenancy/scope.py)) |
-| **Application** | Identidad de servicio de un proyecto. No es una persona ni entra en la consola |
-| **ApiKey** | `kllm_<prefijo>_<secreto>`. Se enseña una vez; solo se guarda su hash. Alcances, alias permitidos, caducidad y límites. Rotar deja convivir dos durante un plazo |
+| **Application** | Identidad de servicio de un proyecto. No es una persona ni entra en la consola. Hoy es el nombre de la clave |
+| **ApiKey** | De un proyecto. Alias permitidos, caducidad y revocación; alcances y límites, después ([detalle](#claves-de-api)) |
 | **Provider** | De una organización; compartirlo entre varias se decidirá en E4. La dirección la fija un administrador, nunca una petición |
 | **Credential** | Una por proveedor, cifrada. Se sustituye; no se vuelve a enseñar |
 | **Deployment** | Un modelo en un proveedor con una credencial. Lleva frontera de datos, región y límites |

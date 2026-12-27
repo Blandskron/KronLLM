@@ -4,6 +4,9 @@ from typing import Any, ClassVar
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
+
+from tenancy.models import OrganizationOwned, Project
 
 
 def normal_email(value: str) -> str:
@@ -49,6 +52,36 @@ class User(AbstractBaseUser):
 
     def __str__(self) -> str:
         return self.email
+
+
+class ApiKey(OrganizationOwned):
+    """Con lo que entra una aplicación. No guarda la clave, solo su huella (ADR-13)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="api_keys")
+    name = models.CharField("aplicación", max_length=63)
+    # La parte pública de la clave.
+    identifier = models.CharField("identificador", max_length=12, unique=True, editable=False)
+    hash = models.CharField(max_length=64, editable=False)
+    # Nombres de alias. Nulo es todos; una lista vacía, ninguno.
+    aliases = models.JSONField("alias permitidos", null=True)
+    created_at = models.DateTimeField("creada", auto_now_add=True)
+    expires_at = models.DateTimeField("caduca", null=True)
+    revoked_at = models.DateTimeField("revocada", null=True, editable=False)
+
+    class Meta:
+        verbose_name = "clave de API"
+        verbose_name_plural = "claves de API"
+
+    def __str__(self) -> str:
+        return f"kllm_{self.identifier}"
+
+    @property
+    def state(self) -> str:
+        if self.revoked_at is not None:
+            return "revocada"
+        expired = self.expires_at is not None and self.expires_at <= timezone.now()
+        return "caducada" if expired else "activa"
 
 
 class AttemptCounter(models.Model):
