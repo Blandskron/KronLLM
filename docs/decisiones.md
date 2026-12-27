@@ -207,7 +207,7 @@ Acordado, sin detallar. Las decisiones 20 a 23 estaban aquí; su texto completo 
 
 ## Hechos de los proveedores
 
-Leídos en su documentación el 2026-12-23. Compruébalos otra vez antes de programar contra ellos.
+Leídos en su documentación el 2026-12-23, salvo que se diga otra fecha. Compruébalos otra vez antes de programar contra ellos.
 
 | Hecho | Consecuencia | Fuente |
 |---|---|---|
@@ -221,3 +221,5 @@ Leídos en su documentación el 2026-12-23. Compruébalos otra vez antes de prog
 | DeepSeek devuelve el razonamiento en `reasoning_content`; vLLM lo renombró a `reasoning` | El nombre del campo es un dato del perfil | [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode), [vLLM](https://github.com/vllm-project/vllm/blob/main/docs/features/reasoning_outputs.md) |
 | La caché es automática en OpenAI y Gemini; en Anthropic hay que pedirla, y escribirla cuesta más que no usarla | Apagada por defecto donde hay que pedirla. El precio distingue lectura y escritura | [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching), [Gemini](https://ai.google.dev/gemini-api/docs/caching), [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
 | Ollama ofrece un subconjunto de la API de OpenAI | Primer proveedor: se prueba sin cuenta ni gasto | [compatibilidad](https://docs.ollama.com/api/openai-compatibility) |
+| Ollama ignora `tool_choice`, `parallel_tool_calls`, `strict` y las imágenes por dirección, sin avisar (2026-12-27) | Se declara antes de enviar | [campos que lee](https://github.com/ollama/ollama/blob/main/openai/openai.go) |
+| En OpenAI, un 429 con `credit_balance_exhausted` o `…_spend_limit_exceeded` no se arregla esperando (2026-12-27) | Se clasifica aparte de un 429 momentáneo | [errores](https://platform.openai.com/docs/guides/error-codes) |

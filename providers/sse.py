@@ -64,10 +64,35 @@ class Decoder(Protocol):
         ...
 
 
+class Reader:
+    """Bytes a eventos. Uno por respuesta.
+
+    ``[DONE]`` es el final aunque la conexión siga abierta. Quien no lo envía termina al cerrarla.
+    """
+
+    def __init__(self, decoder: Decoder) -> None:
+        self._parser = SSEParser()
+        self._decoder = decoder
+        self.done = False
+
+    def feed(self, chunk: bytes) -> Iterator[Event]:
+        for data in self._parser.feed(chunk):
+            if self.done:
+                return
+            if data == "[DONE]":
+                yield from self.close()
+            else:
+                yield from self._decoder.feed(as_object(loads(data, "stream"), "stream"))
+
+    def close(self) -> list[Event]:
+        if self.done:
+            return []
+        self.done = True
+        return self._decoder.close()
+
+
 def decode(chunks: Iterable[bytes], decoder: Decoder) -> Iterator[Event]:
-    parser = SSEParser()
+    reader = Reader(decoder)
     for chunk in chunks:
-        for data in parser.feed(chunk):
-            if data != "[DONE]":
-                yield from decoder.feed(as_object(loads(data, "stream"), "stream"))
-    yield from decoder.close()
+        yield from reader.feed(chunk)
+    yield from reader.close()

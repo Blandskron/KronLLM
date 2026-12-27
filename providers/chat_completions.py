@@ -60,6 +60,10 @@ class Dialect:
     origin: str = "openai"
     reasoning_field: str | None = None
     max_tokens_field: str = "max_completion_tokens"
+    # Lo que acepta sin hacerle caso: ``tool_choice``, ``parallel_tool_calls``, ``strict``,
+    # ``image_url``, ``detail`` o ``dimensions``. Se declara antes de enviar.
+    ignores: frozenset[str] = frozenset()
+    base64_vectors: bool = True
 
 
 OPENAI = Dialect()
@@ -83,12 +87,7 @@ def build_request(call: Call, model: str, dialect: Dialect = OPENAI) -> Lossy[Ob
         messages += _message(message, dialect, losses)
     body: Object = {"model": model, "messages": messages}
     if call.tools:
-        body["tools"] = [_tool(tool) for tool in call.tools]
-        if choice := call.tool_choice:
-            named: Object = {"type": "function", "function": {"name": choice.name}}
-            body["tool_choice"] = named if choice.mode == "tool" else choice.mode
-        if call.parallel_tool_calls is not None:
-            body["parallel_tool_calls"] = call.parallel_tool_calls
+        body |= _tools(call, dialect, losses)
     options: Object = {
         dialect.max_tokens_field: call.max_output_tokens,
         "temperature": call.temperature,
@@ -104,6 +103,27 @@ def build_request(call: Call, model: str, dialect: Dialect = OPENAI) -> Lossy[Ob
         # Sin esto, un stream no dice cuánto se consumió.
         body |= {"stream": True, "stream_options": {"include_usage": True}}
     return Lossy(body, tuple(losses))
+
+
+def _tools(call: Call, dialect: Dialect, losses: Losses) -> Object:
+    choice, ignores = call.tool_choice, dialect.ignores
+    if choice and choice.mode != "auto" and "tool_choice" in ignores:
+        if choice.mode == "none":
+            # Sin ellas seguro que no las llama, aunque tampoco sabe que existen.
+            losses.add("tools", Effect.CONTEXT)
+            return {}
+        losses.add("tool_choice", Effect.CONTRACT)
+    if any(tool.strict for tool in call.tools) and "strict" in ignores:
+        losses.add("strict", Effect.CONTRACT)
+    if call.parallel_tool_calls is False and "parallel_tool_calls" in ignores:
+        losses.add("parallel_tool_calls", Effect.CONTRACT)
+    body: Object = {"tools": [_tool(tool) for tool in call.tools]}
+    if choice:
+        named: Object = {"type": "function", "function": {"name": choice.name}}
+        body["tool_choice"] = named if choice.mode == "tool" else choice.mode
+    if call.parallel_tool_calls is not None:
+        body["parallel_tool_calls"] = call.parallel_tool_calls
+    return {name: value for name, value in body.items() if name not in ignores}
 
 
 def _tool(tool: Tool) -> Object:
@@ -125,10 +145,10 @@ def _message(message: Message, dialect: Dialect, losses: Losses) -> list[Json]:
         case "tool":
             return [_result(item, losses) for item in message.content]
         case role:
-            return [{"role": role, "content": _content(message.content, losses)}]
+            return [{"role": role, "content": _content(message.content, dialect, losses)}]
 
 
-def _content(blocks: tuple[Block, ...], losses: Losses) -> Json:
+def _content(blocks: tuple[Block, ...], dialect: Dialect, losses: Losses) -> Json:
     if all(isinstance(block, Text) for block in blocks):
         return "".join(block.text for block in blocks if isinstance(block, Text))
     parts: list[Json] = []
@@ -137,9 +157,13 @@ def _content(blocks: tuple[Block, ...], losses: Losses) -> Json:
             case Text(text):
                 parts.append({"type": "text", "text": text})
             case Image():
+                if block.url and "image_url" in dialect.ignores:
+                    losses.add("imagen por dirección", Effect.CONTRACT)
                 url = block.url or f"data:{block.media_type};base64,{block.data}"
                 image: Object = {"url": url}
-                if block.detail is not None:
+                if block.detail is not None and "detail" in dialect.ignores:
+                    losses.add("detail", Effect.STYLE)
+                elif block.detail is not None:
                     image["detail"] = block.detail
                 parts.append({"type": "image_url", "image_url": image})
             case _:
@@ -269,16 +293,18 @@ class StreamDecoder:
         self._blocks: dict[str, int] = {}
 
     def feed(self, data: Object) -> list[Event]:
-        if failure := data.get("error"):
-            code = as_object(failure, "error").get("code")
-            raise UpstreamError(code)
+        extra = as_object(data.get("x_groq") or {}, "x_groq")
+        if failure := data.get("error") or extra.get("error"):
+            # Ollama y Groq pueden dar solo un texto, que no se guarda.
+            named = failure if isinstance(failure, dict) else {}
+            raise UpstreamError(named.get("code") or named.get("type"))
         events: list[Event] = []
         if not self._started:
             self._started = True
             name = as_text(data.get("model"), "model")
             events.append(Started(as_text(data.get("id"), "id"), name))
-        if data.get("usage"):
-            self._usage = _usage(data["usage"])
+        if usage := data.get("usage") or extra.get("usage"):
+            self._usage = _usage(usage)
         if (choice := _first(data)) is not None:
             events += self._delta(as_object(choice.get("delta") or {}, "delta"))
             raw = as_optional_text(choice.get("finish_reason"), "finish_reason")
