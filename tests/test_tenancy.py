@@ -38,6 +38,7 @@ PLATFORM: set[type[models.Model]] = {
 ACROSS: set[str] = {
     "tenancy/scope.py",
     "access/keys.py",  # la clave es la que dice de qué organización viene la petición
+    "catalog/live.py",  # la copia en memoria sirve a todas; «Routes» acota al buscar
     "catalog/services.py",  # la clave maestra es una para toda la instancia
 }
 

@@ -42,6 +42,7 @@ class Request:
     path: str
     headers: Mapping[str, str]
     body: bytes
+    port: int = 0  # de quien llama: el mismo si se reutiliza la conexión
 
     def json(self) -> Any:
         return json.loads(self.body)
@@ -202,7 +203,9 @@ class _Handler(BaseHTTPRequestHandler):
         upstream = self.server.upstream
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         headers = {name.lower(): value for name, value in self.headers.items()}
-        reply = upstream.receive(Request(self.command, self.path, headers, body))
+        reply = upstream.receive(
+            Request(self.command, self.path, headers, body, self.client_address[1])
+        )
         try:
             self._send(reply, upstream.closing)
         except ConnectionError:

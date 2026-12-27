@@ -77,7 +77,7 @@ class Unfinished(ProtocolError):
 # --- Petición de la aplicación
 
 
-def _only(entry: Object, where: str, *known: str) -> None:
+def only(entry: Object, where: str, *known: str) -> None:
     for name, value in entry.items():
         if value is not None and name not in known:
             # El nombre lo escribió el cliente: pudo pegar ahí una clave o un prompt.
@@ -108,13 +108,13 @@ def wants_usage(body: Object) -> bool:
     if (value := body.get("stream_options")) is None:
         return False
     options = as_object(value, "stream_options")
-    _only(options, "stream_options", "include_usage")
+    only(options, "stream_options", "include_usage")
     return as_bool(options.get("include_usage"), "stream_options.include_usage") or False
 
 
 def parse_request(body: Object) -> tuple[str, Lossy[Call]]:
     """El modelo pedido y la llamada canónica."""
-    _only(body, "", *FIELDS)
+    only(body, "", *FIELDS)
     if wants_usage(body) and not body.get("stream"):
         raise Malformed("stream_options", "que se pida con stream")
     losses = Losses()
@@ -160,9 +160,9 @@ def _stop(value: Json) -> tuple[str, ...]:
 def _tool(entry: Object) -> Tool:
     if entry.get("type") != "function":
         raise Unsupported("tools.type")
-    _only(entry, "tools", "type", "function")
+    only(entry, "tools", "type", "function")
     function = as_object(entry.get("function"), "tools.function")
-    _only(function, "tools.function", "name", "description", "parameters", "strict")
+    only(function, "tools.function", "name", "description", "parameters", "strict")
     parameters = function.get("parameters")
     return Tool(
         as_text(function.get("name"), "tools.function.name"),
@@ -186,13 +186,13 @@ def _tool_choice(value: Json) -> ToolChoice | None:
 def _message(entry: Object, where: str, losses: Losses) -> Message:
     match entry.get("role"):
         case "system" | "developer":
-            _only(entry, where, "role", "content")
+            only(entry, where, "role", "content")
             return Message("system", _texts(entry.get("content"), where))
         case "user":
-            _only(entry, where, "role", "content")
+            only(entry, where, "role", "content")
             return Message("user", _parts(entry.get("content"), where))
         case "tool":
-            _only(entry, where, "role", "content", "tool_call_id")
+            only(entry, where, "role", "content", "tool_call_id")
             call_id = as_text(entry.get("tool_call_id"), f"{where}.tool_call_id")
             return Message("tool", (ToolResult(call_id, _texts(entry.get("content"), where)),))
         case "assistant":
@@ -208,10 +208,10 @@ def _parts(value: Json, where: str) -> tuple[Text | Image, ...]:
         part = as_object(item, f"{where}.content")
         match part.get("type"):
             case "text":
-                _only(part, f"{where}.content", "type", "text")
+                only(part, f"{where}.content", "type", "text")
                 parts.append(Text(as_text(part.get("text"), f"{where}.content.text")))
             case "image_url":
-                _only(part, f"{where}.content", "type", "image_url")
+                only(part, f"{where}.content", "type", "image_url")
                 image = as_object(part.get("image_url"), f"{where}.content.image_url")
                 parts.append(_image(image, f"{where}.content.image_url"))
             case _:
@@ -228,7 +228,7 @@ def _texts(value: Json, where: str) -> tuple[Text, ...]:
 
 
 def _image(image: Object, where: str) -> Image:
-    _only(image, where, "url", "detail")
+    only(image, where, "url", "detail")
     url = as_text(image.get("url"), f"{where}.url")
     detail = as_optional_text(image.get("detail"), f"{where}.detail")
     if not url.startswith("data:"):
@@ -243,7 +243,7 @@ def _image(image: Object, where: str) -> Image:
 
 
 def _assistant(entry: Object, where: str, losses: Losses) -> tuple[Block, ...]:
-    _only(entry, where, "role", "content", "refusal", "tool_calls", FIELD)
+    only(entry, where, "role", "content", "refusal", "tool_calls", FIELD)
     text = "".join(part.text for part in _texts(entry.get("content"), where))
     calls = [
         _call(as_object(item, f"{where}.tool_calls"), f"{where}.tool_calls")

@@ -33,10 +33,22 @@ def _no_constant(_: str) -> Json:
     raise ValueError
 
 
-def loads(text: str | bytes, where: str) -> Json:
-    """JSON estricto: sin ``NaN``, infinitos ni anidamiento capaz de agotar la pila."""
+def _unique(pairs: list[tuple[str, Json]]) -> Object:
+    if len(found := dict(pairs)) != len(pairs):
+        raise ValueError
+    return found
+
+
+def loads(text: str | bytes, where: str, *, unique: bool = False) -> Json:
+    """JSON estricto: sin ``NaN``, infinitos ni anidamiento capaz de agotar la pila.
+
+    Con ``unique`` tampoco admite claves repetidas, que cada lector resuelve a su manera (A-06).
+    """
+    hook = _unique if unique else None
     try:
-        value: Json = json.loads(text, parse_float=_finite, parse_constant=_no_constant)
+        value: Json = json.loads(
+            text, parse_float=_finite, parse_constant=_no_constant, object_pairs_hook=hook
+        )
     except ValueError, RecursionError:
         # «from None»: el error original contiene el texto que no se pudo leer.
         raise Malformed(where, "JSON válido") from None

@@ -8,16 +8,13 @@ tiene 256 bits aleatorios (ADR-13).
 import re
 import secrets
 import string
-import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
-from threading import Lock
 from uuid import UUID
 
-from django.db import DatabaseError, close_old_connections
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
@@ -35,8 +32,6 @@ KEY = re.compile(rf"kllm_([0-9a-z]{{{ID_LENGTH}}})_[0-9A-Za-z]{{{SECRET_LENGTH}}
 IDENTIFIER = re.compile(rf"(?:kllm_)?([0-9a-z]{{{ID_LENGTH}}})")
 MAX_NAME = 63
 MAX_LIFETIME = timedelta(days=3650)
-# Con lo que tarde la consulta, revocar surte efecto muy por debajo de los 5 segundos prometidos.
-REFRESH = 2.0
 
 
 def _hash(key: str) -> str:
@@ -162,38 +157,3 @@ def load_keys() -> Keys:
             for row in rows
         }
     )
-
-
-class LiveKeys:
-    """Las claves, releídas cada ``REFRESH`` segundos. Una por proceso; admite varios hilos.
-
-    Consulta la base si toca releer: desde código asíncrono se llama en un hilo.
-    """
-
-    def __init__(self) -> None:
-        self._lock = Lock()
-        self._keys: Keys | None = None
-        self._read_at = 0.0
-
-    def _fresh(self) -> Keys | None:
-        return self._keys if time.monotonic() - self._read_at < REFRESH else None
-
-    def get(self) -> Keys:
-        if (keys := self._fresh()) is not None:
-            return keys
-        # Los demás esperan: responder con las viejas mientras tanto alargaría una revocación.
-        with self._lock:
-            if (keys := self._fresh()) is not None:
-                return keys
-            # Desde antes de consultar: lo revocado durante la consulta puede no verse.
-            started = time.monotonic()
-            # Fuera de una petición de Django, nadie más descarta una conexión rota.
-            close_old_connections()
-            try:
-                self._keys = load_keys()
-            except DatabaseError:
-                # Sin base se sigue con las últimas: tampoco hay dónde revocar una.
-                if self._keys is None:
-                    raise
-            self._read_at = started
-            return self._keys

@@ -12,12 +12,14 @@ from django.db import IntegrityError, OperationalError, connection, connections,
 from django.utils import timezone
 from simultaneous import simultaneous
 
+import tenancy.live
 from access import keys
-from access.keys import Caller, LiveKeys, create_key, list_keys, load_keys, revoke_key
+from access.keys import Caller, create_key, list_keys, load_keys, revoke_key
 from access.models import ApiKey
 from access.services import AccessError
 from catalog.services import save_alias, save_provider
 from config import cli
+from tenancy.live import Live, Unavailable
 from tenancy.models import Organization
 from tenancy.services import default_organization, default_project
 
@@ -193,7 +195,7 @@ def test_revoking_an_unknown_key_says_so(mine: Organization, text: str) -> None:
 def test_a_revocation_takes_effect_within_five_seconds(mine: Organization) -> None:
     """Con el reloj de verdad y revocando desde otra conexión, como otro proceso."""
     row, key = new(mine)
-    live = LiveKeys()
+    live = Live(load_keys)
     assert live.get().find(key) is not None
 
     [result] = simultaneous(1, lambda _: revoke_key(default_organization(), str(row)))
@@ -215,8 +217,7 @@ def test_keys_are_read_only_when_they_are_old(
         reads.append(clock[0])
         return load_keys()
 
-    monkeypatch.setattr(keys, "load_keys", counted)
-    live = LiveKeys()
+    live = Live(counted)
     for moment in (1000.0, 1001.9, 1002.0, 1002.1, 9000.0):
         clock[0] = moment
         live.get()
@@ -229,22 +230,29 @@ def test_without_database_the_last_keys_still_work(
     mine: Organization, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, key = new(mine)
-    monkeypatch.setattr(keys, "REFRESH", 0)
-    live = LiveKeys()
+    monkeypatch.setattr(tenancy.live, "REFRESH", 0)
+    down = True
 
-    def down() -> keys.Keys:
-        raise OperationalError
+    def load() -> keys.Keys:
+        if down:
+            raise OperationalError
+        return load_keys()
 
-    with monkeypatch.context() as patch:
-        patch.setattr(keys, "load_keys", down)
-        with pytest.raises(OperationalError):
-            live.get()
+    live = Live(load)
+    with pytest.raises(Unavailable):
+        live.get()
+    down = False
     live.get()
-    with monkeypatch.context() as patch:
-        patch.setattr(keys, "load_keys", down)
-        assert live.get().find(key) is not None
+    assert live.last_resort() is None
+    down = True
+    assert live.get().find(key) is not None
+    # Quien no quiera esperar a otro intento fallido puede usar lo último.
+    assert (last := live.last_resort()) is not None
+    assert last.find(key) is not None
     revoke_key(mine, key)
+    down = False
     assert live.get().find(key) is None
+    assert live.last_resort() is None
 
 
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
@@ -253,8 +261,8 @@ def test_a_broken_connection_is_replaced(
     mine: Organization, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row, key = new(mine)
-    monkeypatch.setattr(keys, "REFRESH", 0)
-    live = LiveKeys()
+    monkeypatch.setattr(tenancy.live, "REFRESH", 0)
+    live = Live(load_keys)
     live.get()
     pid = connection.connection.info.backend_pid
 
@@ -281,8 +289,7 @@ def test_many_threads_share_one_reading(
         time.sleep(0.1)
         return load_keys()
 
-    monkeypatch.setattr(keys, "load_keys", counted)
-    live = LiveKeys()
+    live = Live(counted)
     callers = simultaneous(10, lambda _: live.get().find(key))
 
     assert len(reads) == 1

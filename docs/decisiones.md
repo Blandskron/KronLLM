@@ -34,6 +34,7 @@ Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar
 - **Porque** los planos difieren en lo que importa: conexiones largas frente a formularios, claves frente a sesiones, público frente a privado.
 - **Límite:** FastAPI solo aparece en `gateway`. `core`, `protocol`, `providers` y `routing` no importan ningún framework, así que cambiarlo afecta a un módulo.
 - **Python 3.14**, como KronIAM.
+- **Lo sirve `uvicorn`,** en un solo proceso y con `h11`, que ya venía con `httpcore2`. FastAPI y él añaden Starlette, Pydantic y Click. Sin su registro de accesos: copia la dirección entera, y hay quien pone ahí la clave.
 - **Revisar si** T0-05 muestra que Django asíncrono, sin middleware, queda a menos de un 20 % de CPU por stream: entonces gana la opción de un solo framework.
 
 ## ADR-03

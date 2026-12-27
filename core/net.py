@@ -94,6 +94,8 @@ class Timeouts:
 
     connect: float = 5
     idle: float = 60
+    # Hasta el primer byte del cuerpo, desde que se envía. Sin él, ``idle``.
+    first: float | None = None
 
 
 @dataclass(frozen=True)
@@ -306,15 +308,27 @@ def _translated(where: str) -> Iterator[None]:
         raise Interrupted(f"{where} cortó la conexión o no habla HTTP") from None
 
 
-async def _body(response: httpcore2.Response, where: str, limit: int) -> AsyncGenerator[bytes]:
+async def _body(
+    response: httpcore2.Response, where: str, limit: int, idle: float, first: float
+) -> AsyncGenerator[bytes]:
+    """``first`` es el instante límite del primer byte."""
     received = 0
     with _translated(where):
         async with aclosing(response.aiter_stream()) as parts:
-            async for part in parts:
+            wait = first - anyio.current_time()
+            while True:
+                try:
+                    with anyio.fail_after(max(wait, 0)):
+                        part = await anext(parts, None)
+                except TimeoutError:
+                    raise TimedOut(f"{where} dejó de responder") from None
+                if part is None:
+                    return
                 received += len(part)
                 if received > limit:
                     raise Unsafe(f"la respuesta de {where} supera {limit} bytes")
                 yield part
+                wait = idle
 
 
 def _refusal(reply: Mapping[str, str], status: int) -> str | None:
@@ -360,9 +374,11 @@ class Outbound:
         url = httpcore2.URL(
             scheme=address.scheme, host=address.host, port=address.port, target=address.target
         )
+        first = timeouts.idle if timeouts.first is None else timeouts.first
         limits = {
             **{"connect": timeouts.connect, "pool": timeouts.connect},
-            **{"read": timeouts.idle, "write": timeouts.idle},
+            # Entre partes del cuerpo cuenta ``_body``: aquí solo cabe un valor para todo.
+            **{"read": max(first, timeouts.idle), "write": timeouts.idle},
         }
         prepared = httpcore2.Request(
             request.method,
@@ -371,8 +387,12 @@ class Outbound:
             content=request.body,
             extensions={"timeout": limits},
         )
-        with _translated(where):
-            response = await self._pool.handle_async_request(prepared)
+        deadline = anyio.current_time() + timeouts.connect + first
+        try:
+            with _translated(where), anyio.fail_after(timeouts.connect + first):
+                response = await self._pool.handle_async_request(prepared)
+        except TimeoutError:
+            raise TimedOut(f"{where} dejó de responder") from None
         try:
             headers = {
                 name.decode("latin-1").lower(): value.decode("latin-1")
@@ -380,7 +400,9 @@ class Outbound:
             }
             if reason := _refusal(headers, response.status):
                 raise Unsafe(f"{where} {reason}")
-            async with aclosing(_body(response, where, self._max_response)) as body:
+            async with aclosing(
+                _body(response, where, self._max_response, timeouts.idle, deadline)
+            ) as body:
                 yield Reply(response.status, headers, body)
         finally:
             await response.aclose()

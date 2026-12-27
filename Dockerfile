@@ -39,5 +39,5 @@ LABEL org.opencontainers.image.title="KronLLM" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.created="$CREATED"
 USER 10001:10001
-# El servidor, su volumen y su sonda llegan en la etapa E1.
+# «serve --host 0.0.0.0» atiende en el 8070. El volumen y la sonda llegan con el Compose (T1-11).
 ENTRYPOINT ["kronllm"]
