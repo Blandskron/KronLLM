@@ -36,7 +36,8 @@ EXTERNAL: dict[str, set[str]] = {
     "core": {"anyio", "cryptography", "httpcore2"},
     "access": {"django"},
     "catalog": {"django"},
-    "config": {"django"},
+    "config": {"django", "uvicorn"},
+    "gateway": {"fastapi", "starlette"},
     "installation": {"django"},
     "tenancy": {"django"},
 }

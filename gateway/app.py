@@ -1,0 +1,346 @@
+"""El plano de datos: ``/v1``, con la forma de OpenAI. Una petición, un destino, un intento."""
+
+import asyncio
+import re
+import time
+import unicodedata
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
+from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
+from starlette.types import Message, Receive, Scope, Send
+
+from access.keys import Caller
+from catalog.live import Route, Routes
+from core.net import Outbound, Timeouts
+from gateway import attempt, chat_completions, embeddings
+from gateway.attempt import CannotExpress
+from gateway.errors import NO_RETRY, ApiError, describe
+from gateway.snapshot import Snapshots
+from protocol.events import Event, Finished
+from protocol.failure import Kind, UpstreamFailure
+from protocol.model import Call, Effect, Loss
+from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
+from providers.adapter import Target
+
+BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Limits:
+    """docs/arquitectura.md#tiempos-límite. En segundos y bytes."""
+
+    body: int = 20 * 1024 * 1024
+    upload: float = 60  # para recibir el cuerpo entero
+    connect: float = 5
+    first: float = 120
+    idle: float = 60
+    total: float = 600
+
+
+class Gone(Exception):
+    """La aplicación se fue. No queda a quién responder."""
+
+
+async def _unless_gone[T](receive: Receive, work: Coroutine[Any, Any, T]) -> T:
+    """Hace ``work`` mientras la aplicación siga ahí. El cuerpo ya debe estar leído."""
+
+    async def gone() -> None:
+        while (await receive())["type"] != "http.disconnect":
+            pass
+
+    working, watching = asyncio.create_task(work), asyncio.create_task(gone())
+    try:
+        await asyncio.wait({working, watching}, return_when=asyncio.FIRST_COMPLETED)
+        if not working.done():
+            raise Gone
+        return working.result()
+    finally:
+        # Se espera a que acaben: cancelar ``work`` es lo que corta al proveedor.
+        for task in (working, watching):
+            task.cancel()
+        await asyncio.gather(working, watching, return_exceptions=True)
+
+
+def _dropped(losses: tuple[Loss, ...]) -> dict[str, str]:
+    """Lo que se omitió. En ASCII: es lo único que toda biblioteca lee igual en una cabecera."""
+    if not losses:
+        return {}
+    names = ", ".join(dict.fromkeys(loss.what for loss in losses))
+    plain = unicodedata.normalize("NFKD", names).encode("ascii", "ignore").decode()
+    return {"x-kronllm-dropped-params": plain}
+
+
+def _json(body: Object, headers: dict[str, str] | None = None) -> Response:
+    return Response(wire(body), 200, headers, "application/json")
+
+
+class _Stream(Response):
+    """Lo que ``work`` vaya enviando. Decide al empezar si es un stream o un error normal."""
+
+    def __init__(self, work: Callable[[Scope, Receive, Send], Coroutine[Any, Any, None]]) -> None:
+        super().__init__()
+        self._work = work
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        with suppress(Gone):
+            await _unless_gone(receive, self._work(scope, receive, send))
+
+
+def _part(data: bytes, *, more: bool = True) -> Message:
+    return {"type": "http.response.body", "body": data, "more_body": more}
+
+
+@dataclass(frozen=True)
+class _Gateway:
+    snapshots: Snapshots
+    outbound: Outbound
+    limits: Limits
+
+    # --- Entrar
+
+    async def _enter(self, request: Request) -> tuple[Caller, Routes]:
+        """Antes de leer el cuerpo: sin clave no se gasta memoria."""
+        given = BEARER.fullmatch(request.headers.get("authorization", ""))
+        snapshot = await self.snapshots.get()
+        if given is None or (caller := snapshot.keys.find(given[1])) is None:
+            text = "falta una clave de KronLLM válida: Authorization: Bearer kllm_…"
+            headers = {"www-authenticate": "Bearer"}
+            raise ApiError(401, "invalid_api_key", text, headers=headers)
+        return caller, snapshot.routes
+
+    async def _read(self, request: Request) -> Object:
+        media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        encoding = request.headers.get("content-encoding", "identity").lower()
+        if media_type != "application/json" or encoding != "identity":
+            text = "el cuerpo debe ser application/json, sin comprimir"
+            raise ApiError(415, "unsupported_media_type", text)
+        limit = self.limits.body
+        too_large = ApiError(413, "request_too_large", f"el cuerpo supera {limit} bytes")
+        length = request.headers.get("content-length", "")
+        if length.isdecimal() and int(length) > limit:
+            raise too_large
+        body = bytearray()
+        try:
+            async with asyncio.timeout(self.limits.upload):
+                async for part in request.stream():
+                    body += part
+                    if len(body) > limit:
+                        raise too_large
+        except TimeoutError:
+            raise ApiError(408, "request_timeout", "el cuerpo no llegó a tiempo") from None
+        except ClientDisconnect:
+            raise Gone from None
+        return as_object(loads(bytes(body), "body", unique=True), "body")
+
+    def _find(self, caller: Caller, routes: Routes, alias: str) -> Route:
+        route = routes.find(caller.organization_id, alias) if caller.may_use(alias) else None
+        if route is None:
+            # Lo mismo si no existe que si no se puede usar. Y sin repetirlo: pudo ser una clave.
+            text = "ese modelo no existe o tu clave no puede usarlo: mira /v1/models"
+            raise ApiError(404, "model_not_found", text, "model")
+        return route
+
+    def _target(self, route: Route) -> Target:
+        if route.target is None:
+            text = "KronLLM no puede abrir la credencial del proveedor: hay que volver a darla"
+            raise ApiError(503, "credential_unreadable", text, headers=NO_RETRY)
+        return route.target
+
+    # --- Rutas
+
+    async def models(self, request: Request) -> Response:
+        caller, routes = await self._enter(request)
+        known = [_model(r) for r in routes.of(caller.organization_id) if caller.may_use(r.alias)]
+        return _json({"object": "list", "data": list[Json](known)})
+
+    async def model(self, request: Request) -> Response:
+        caller, routes = await self._enter(request)
+        return _json(_model(self._find(caller, routes, request.path_params["alias"])))
+
+    async def chat(self, request: Request) -> Response:
+        caller, routes = await self._enter(request)
+        body = await self._read(request)
+        alias, parsed = chat_completions.parse_request(body)
+        call, losses = parsed.value, parsed.losses
+        route = self._find(caller, routes, alias)
+        target = self._target(route)
+        if broken := tuple(loss for loss in losses if loss.effect is Effect.CONTRACT):
+            raise CannotExpress(broken)
+        if not call.stream:
+            work = self._complete(route, target, call, losses)
+            return await _unless_gone(request.receive, work)
+        encoder = chat_completions.StreamEncoder(
+            alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
+        )
+
+        async def relay(scope: Scope, receive: Receive, send: Send) -> None:
+            await self._relay(scope, receive, send, route, target, call, losses, encoder)
+
+        return _Stream(relay)
+
+    async def embed(self, request: Request) -> Response:
+        caller, routes = await self._enter(request)
+        alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
+        route = self._find(caller, routes, alias)
+        target = self._target(route)
+
+        async def work() -> Response:
+            async with self._total():
+                found = await attempt.embed(
+                    self.outbound, route.adapter, target, embed, self._patient()
+                )
+            return _json(embeddings.build_response(found, alias, in_base64))
+
+        return await _unless_gone(request.receive, work())
+
+    # --- Responder
+
+    def _patient(self) -> Timeouts:
+        """Sin streaming, el primer dato es ya la respuesta entera: solo la limita el total."""
+        return Timeouts(self.limits.connect, self.limits.idle, self.limits.total)
+
+    @asynccontextmanager
+    async def _total(self) -> AsyncIterator[None]:
+        try:
+            async with asyncio.timeout(self.limits.total):
+                yield
+        except TimeoutError:
+            raise UpstreamFailure(Kind.UNCERTAIN) from None
+
+    async def _complete(
+        self, route: Route, target: Target, call: Call, losses: tuple[Loss, ...]
+    ) -> Response:
+        async with self._total():
+            answer = await attempt.complete(
+                self.outbound, route.adapter, target, call, self._patient()
+            )
+        response = answer.value
+        with _already_paid():
+            built = chat_completions.build_response(response, route.alias, int(time.time()))
+        return _json(built, _dropped((*losses, *answer.losses, *response.losses)))
+
+    async def _relay(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        route: Route,
+        target: Target,
+        call: Call,
+        losses: tuple[Loss, ...],
+        encoder: chat_completions.StreamEncoder,
+    ) -> None:
+        started = False
+        timeouts = Timeouts(self.limits.connect, self.limits.idle, self.limits.first)
+        try:
+            async with (
+                self._total(),
+                attempt.stream(self.outbound, route.adapter, target, call, timeouts) as answer,
+            ):
+                async for event in answer.value:
+                    with _already_paid():
+                        data = encoder.feed(event)
+                    if not started:
+                        # Hasta aquí, un fallo del proveedor todavía sale con su código HTTP.
+                        await send(_stream_start(_dropped((*losses, *answer.losses))))
+                        started = True
+                    if data:
+                        await send(_part(data))
+                    if isinstance(event, Finished):
+                        await _drain(answer.value)
+                        break
+            await send(_part(b"", more=False))
+        except Exception as error:
+            failure = describe(error)
+            if not started:
+                await failure.response()(scope, receive, send)
+                return
+            # Cerrar sin más escondería el fallo: los SDK darían por buena la mitad (ADR-09).
+            async with asyncio.timeout(self.limits.connect):
+                await send(_part(b"data: " + wire(failure.body()) + b"\n\n"))
+                await send(_part(b"", more=False))
+
+
+class _already_paid:
+    """El proveedor respondió, pero no se puede contar en Chat Completions."""
+
+    def __enter__(self) -> None: ...
+
+    def __exit__(self, kind: object, error: BaseException | None, _: object) -> None:
+        if isinstance(error, ProtocolError):
+            raise UpstreamFailure(Kind.UNCERTAIN) from None
+
+
+async def _drain(events: AsyncIterator[Event]) -> None:
+    """Lo que queda tras el final. Leerlo permite usar la conexión otra vez."""
+    with suppress(TimeoutError):
+        async with asyncio.timeout(1):
+            async for _ in events:
+                pass
+
+
+def _stream_start(headers: dict[str, str]) -> Message:
+    sent = {"content-type": "text/event-stream", "cache-control": "no-cache", **headers}
+    # Para que nginx no junte los trozos.
+    sent["x-accel-buffering"] = "no"
+    encoded = [(name.encode(), value.encode()) for name, value in sent.items()]
+    return {"type": "http.response.start", "status": 200, "headers": encoded}
+
+
+def _model(route: Route) -> Object:
+    about: Object = {"id": route.alias, "object": "model", "created": route.created}
+    return {**about, "owned_by": "kronllm"}
+
+
+type Handler = Callable[[Request], Awaitable[Response]]
+
+
+def _answering(handler: Handler) -> Handler:
+    async def endpoint(request: Request) -> Response:
+        try:
+            return await handler(request)
+        except Gone:
+            return Response(status_code=499)
+        except Exception as error:
+            return describe(error).response()
+
+    return endpoint
+
+
+async def _no_route(request: Request, error: Exception) -> Response:
+    if isinstance(error, HTTPException) and error.status_code == 405:
+        return ApiError(405, "method_not_allowed", "esa ruta no admite ese método").response()
+    return ApiError(404, "not_found", "esa ruta no existe").response()
+
+
+def create_app(
+    private: frozenset[str] = frozenset(),
+    limits: Limits = Limits(),
+) -> FastAPI:
+    outbound, snapshots = Outbound(private), Snapshots()
+    gateway = _Gateway(snapshots, outbound, limits)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await snapshots.close()
+            await outbound.aclose()
+
+    app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)
+    app.add_exception_handler(HTTPException, _no_route)
+    for method, path, handler in (
+        ("GET", "/v1/models", gateway.models),
+        ("GET", "/v1/models/{alias}", gateway.model),
+        ("POST", "/v1/chat/completions", gateway.chat),
+        ("POST", "/v1/embeddings", gateway.embed),
+    ):
+        app.add_api_route(path, _answering(handler), methods=[method], response_model=None)
+    return app

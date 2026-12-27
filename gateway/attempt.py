@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from core.net import Blocked, NetworkError, NotConnected, Outbound, Reply, Request, Timeouts
 from protocol.embeddings import Embed, Embeddings
-from protocol.events import Event, Interrupted, UpstreamError
+from protocol.events import Event, Heartbeat, Interrupted, UpstreamError
 from protocol.failure import Kind, UpstreamFailure
 from protocol.model import Call, Effect, Loss, Lossy, Response
 from protocol.reading import Malformed, Object, ProtocolError, as_object, loads
@@ -116,8 +116,12 @@ async def _events(adapter: Adapter, reply: Reply) -> AsyncGenerator[Event]:
     with _translated():
         try:
             async for part in reply.body:
+                event: Event | None = None
                 for event in reader.feed(part):
                     yield event
+                if event is None and not reader.done:
+                    # Un comentario o medio evento: no dice nada, pero sigue vivo.
+                    yield Heartbeat()
         except NetworkError:
             if not reader.done:
                 raise

@@ -108,7 +108,7 @@ def save_provider(
         provider.kind, provider.base_url = kind, url
         provider.save()
         if credential is not None:
-            sealed = _cipher().seal(credential, _place(provider))
+            sealed = cipher().seal(credential, place(provider))
             Credential.objects.in_organization(organization).update_or_create(
                 provider=provider, defaults={"organization": organization, "sealed": sealed}
             )
@@ -155,11 +155,11 @@ def _credentials(provider: Provider) -> QuerySet[Credential]:
     return Credential.objects.in_organization(organization).filter(provider_id=provider.pk)
 
 
-def _cipher() -> Cipher:
+def cipher() -> Cipher:
     return Cipher(master_key.load(settings.KRONLLM), Purpose.PROVIDER_CREDENTIAL)
 
 
-def _place(provider: Provider) -> Place:
+def place(provider: Provider) -> Place:
     """Atada también a la dirección: quien altere la base no puede enviarla a otro servidor."""
     organization = str(provider.organization_id)
     return Place("catalog.credential", str(provider.pk), provider.base_url, organization)
@@ -172,7 +172,7 @@ def open_credential(provider: Provider) -> Secret[str] | None:
         if (row := _credentials(provider).first()) is None:
             return None
         try:
-            return _cipher().open(row.sealed, _place(provider))
+            return cipher().open(row.sealed, place(provider))
         except CannotOpen as error:
             raise _unreadable(provider, error) from None
 
@@ -187,10 +187,10 @@ def has_credentials() -> bool:
 
 def renew_credentials() -> int:
     """Pasa todas a la clave maestra actual, dentro de ``lock``. Devuelve cuántas cambió."""
-    cipher, renewed = _cipher(), 0
+    current, renewed = cipher(), 0
     for row in Credential.objects.across_organizations().select_related("provider"):
         try:
-            sealed = cipher.renew(row.sealed, _place(row.provider))
+            sealed = current.renew(row.sealed, place(row.provider))
         except CannotOpen as error:
             raise _unreadable(row.provider, error) from None
         if sealed is not None:

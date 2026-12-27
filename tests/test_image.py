@@ -59,3 +59,32 @@ def test_prepares_an_instance_and_keeps_its_files_private() -> None:
     lines = result.stdout.splitlines()
     assert len(lines[2]) == 34
     assert set(lines[3:]) == {"600"}
+
+
+CALL = """
+import json, sys, time, urllib.error, urllib.request
+headers = {"Authorization": "Bearer " + open("/data/key").read().strip()}
+request = urllib.request.Request("http://127.0.0.1:8070/v1/models", headers=headers)
+for _ in range(200):
+    try:
+        print(json.load(urllib.request.urlopen(request)))
+        break
+    except urllib.error.URLError:
+        time.sleep(0.1)
+"""
+
+
+def test_serves_and_stops_when_asked() -> None:
+    script = (
+        "kronllm migrate >/dev/null && kronllm keys create app >/data/key 2>/dev/null"
+        ' && { kronllm serve --host 0.0.0.0 & } && python -c "$CALL" && kill $! && wait $!'
+    )
+    volume = ["--tmpfs=/data:uid=10001,mode=0700", "--env=KRONLLM_DATA_DIR=/data"]
+    command = ["docker", "run", "--rm", *HARDENED, *volume, f"--env=CALL={CALL}"]
+    command += ["--entrypoint=sh", IMAGE, "-c", script]
+
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", check=False, timeout=90)
+
+    assert result.stdout.strip() == "{'object': 'list', 'data': []}", result.stderr
+    assert result.returncode in {0, 143}  # 143: terminó por la señal, después de cerrar
+    assert "Traceback" not in result.stderr

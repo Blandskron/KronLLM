@@ -1,10 +1,11 @@
-"""La orden ``kronllm``: preparar la instancia. El servidor llega con el plano de datos."""
+"""La orden ``kronllm``: preparar la instancia, administrarla y atender peticiones."""
 
 import argparse
 import getpass
 import os
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
@@ -134,6 +135,37 @@ def _revoke_key(identifier: str) -> None:
     print(f"Clave revocada: {row} ({row.name}).")
 
 
+def _serve(host: str, port: int) -> None:
+    import uvicorn
+    from django.conf import settings
+    from django.db import connection, connections
+    from django.db.migrations.executor import MigrationExecutor
+
+    from config.server import listen
+    from core import master_key
+    from gateway.app import create_app
+
+    # Todo lo que falle, mejor antes de abrir el puerto que en la primera petición.
+    executor = MigrationExecutor(connection)
+    if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+        raise Mistake("la base de datos no está al día: ejecuta «kronllm migrate»")
+    master_key.load(settings.KRONLLM)
+    connections.close_all()
+    server = uvicorn.Server(listen(create_app(settings.KRONLLM.private_providers), host, port))
+    where = f"[{host}]" if ":" in host else host
+    print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)
+    with suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        raise Mistake("el servidor no pudo arrancar")
+
+
+def _port(text: str) -> int:
+    if not text.isdecimal() or not 0 < int(text) < 65536:
+        raise argparse.ArgumentTypeError("un puerto va de 1 a 65535")
+    return int(text)
+
+
 def _parser() -> argparse.ArgumentParser:
     # Con abreviaturas, «--password X» valdría por «--password-file X».
     parser = argparse.ArgumentParser(
@@ -159,6 +191,10 @@ def _parser() -> argparse.ArgumentParser:
     recover.add_argument("--email", help="hace falta si hay varios")
     password(recover)
     order("rotate-master-key", "Cambia la clave maestra y vuelve a cifrar las credenciales.")
+    serve = order("serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI.")
+    # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
+    serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
+    serve.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
     keys = order("keys", "Claves de API: con ellas entran las aplicaciones.")
     actions = keys.add_subparsers(dest="action", metavar="acción", required=True)
 
@@ -187,6 +223,8 @@ def _run(options: argparse.Namespace) -> None:
             _recover_owner(options.email, options.password_file)
         case "rotate-master-key":
             _rotate_master_key()
+        case "serve":
+            _serve(options.host, options.port)
         case "keys":
             match options.action:
                 case "create":

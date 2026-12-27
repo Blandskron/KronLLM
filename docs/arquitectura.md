@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api) y el [envío](#proveedores) a los compatibles con OpenAI. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api) el [envío](#proveedores) a los compatibles con OpenAI y el [servidor](#una-petición). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local, la sesión y las claves de API, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, con la traducción y el envío de una llamada a un destino. Nada une todavía una petición con ese envío: es la T1-08.
+`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local, la sesión y las claves de API, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, con la traducción, el envío de una llamada a un destino y el servidor.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -138,8 +138,7 @@ Un compatible que no tenga `/models` da `address` aunque funcione.
 
 ### Claves de API
 
-Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../tests/test_keys.py)). Todavía no hay servidor que las reciba.
-
+Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../tests/test_keys.py)).
 | Orden | Hace |
 |---|---|
 | `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--days`, caduca |
@@ -149,7 +148,7 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 - **Se enseña una vez.** La clave es `kllm_<identificador>_<secreto>`, con 256 bits al azar, y solo se guarda su huella.
 - **Sin `--alias` vale para todos,** también los que se creen después. Sin `--days` no caduca.
 - **Cambiarla sin cortes:** crea otra con el mismo nombre, ponla en la aplicación y revoca la anterior.
-- **Revocar tarda 5 segundos como mucho.** El servidor comprobará las claves en memoria y las releerá cada 2. La caducidad se mira en cada petición.
+- **Revocar tarda 5 segundos como mucho.** El servidor comprueba las claves en memoria y las relee cada 2. La caducidad se mira en cada petición.
 - **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
 - **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.
 
@@ -176,13 +175,17 @@ sequenceDiagram
   G->>B: liquidar: tokens, costo, intentos
 ```
 
-1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo.
+**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) cada alias tiene un destino y se hace un intento: el reintento y el presupuesto del dibujo son de la E3 y la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
+
+1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo. Las credenciales se recuerdan abiertas mientras no cambien, así que rotar la clave maestra no para el servidor. Una que no se pueda abrir solo deja sin servicio a sus alias.
 2. **Permiso en cada destino.** Se comprueba en todos los despliegues candidatos, también en los de fallback.
 3. **Sin contenido por defecto.** Se registran metadatos, no prompts ni respuestas ([ADR-12](decisiones.md#adr-12)).
-4. **Nada tras el primer dato.** Si el stream se corta con contenido ya enviado, se emite un error y se cierra. No se cambia de proveedor a mitad de una respuesta.
+4. **Nada tras el primer dato.** Un fallo anterior sale con su código HTTP. Si el stream se corta con contenido ya enviado, se emite un error y se cierra. No se cambia de proveedor a mitad de una respuesta.
 5. **Cancelación.** Si la aplicación se desconecta, se corta la conexión con el proveedor y se liquida lo consumido.
 
 ### Si falla la base de datos
+
+**Hoy** se sigue con lo último leído, sin hacer esperar a nadie; si no se había leído nada, 503. El resto de esta sección llega con las sondas (T1-12) y el consumo (T1-09).
 
 `/health/ready` responde 503. Las peticiones con presupuesto o límite estricto se rechazan con 503. Las demás siguen con la instantánea y su consumo queda en una cola acotada en memoria; si se llena, también se rechazan. Lo perdido en un corte se cuenta y se publica como métrica.
 
@@ -198,8 +201,9 @@ sequenceDiagram
 Los campos que admite el chat están en [integrar](integrar.md#2-ceñirse-al-contrato).
 
 - **`model`** es siempre un alias permitido. Nunca una URL ni una credencial.
-- **Errores** con la forma de OpenAI y códigos propios estables. El texto original del proveedor no se reenvía: puede llevar datos de la cuenta.
-- **Cabeceras de respuesta:** `X-Request-Id`, `X-KronLLM-Model`, `X-KronLLM-Attempts` y `X-KronLLM-Dropped-Params`.
+- **Errores** con la forma de OpenAI y códigos propios estables. Están en [integrar](integrar.md#rutas-y-errores). El texto original del proveedor no se reenvía: puede llevar datos de la cuenta.
+- **Los SDK de OpenAI repiten solos cualquier 5xx.** Lo que pudo cobrarse lleva `x-should-retry: false`, que el de Python respeta ([prueba](../tests/test_contract.py)).
+- **Cabeceras de respuesta:** hoy, `X-KronLLM-Dropped-Params`. Llegarán `X-Request-Id`, `X-KronLLM-Model` y `X-KronLLM-Attempts`.
 
 ### Parámetros no admitidos
 
@@ -309,16 +313,16 @@ Primero se filtra y después se elige: permitido para la clave, dentro de la [fr
 
 ### Tiempos límite
 
-Valores de partida, por confirmar en T1-08 y ajustables por despliegue. Un modelo local que carga desde disco necesita más.
+Valores de partida, todavía fijos ([pruebas](../tests/test_server.py)). Serán ajustables por despliegue: un modelo local que tarde más de 2 minutos en cargar hoy falla en streaming.
 
 | Tiempo | Partida | Si vence |
 |---|---|---|
 | Conectar | 5 s | Se reintenta: no se envió nada |
-| Primer dato | 120 s | Pudo cobrarse |
+| Primer dato, solo con streaming | 120 s | Pudo cobrarse |
 | Entre datos, contando los de actividad | 60 s | Pudo cobrarse; si ya se envió contenido, error dentro del stream |
 | Total | 600 s | Igual |
 
-El total coincide con el que traen los SDK de OpenAI.
+Sin streaming, el primer dato ya es la respuesta entera: solo la limita el total, que coincide con el que traen los SDK de OpenAI. Recibir la petición tiene su propio límite, de 60 s y 20 MiB.
 
 ### Cortes
 

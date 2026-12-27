@@ -2,7 +2,7 @@
 
 **La meta:** alguien necesita un modelo de lenguaje en su proyecto, descarga la imagen y le dice a su agente «intégralo». El agente lee [un manual](docs/integrar.md), levanta KronLLM y deja la aplicación respondiendo, sin abrir un navegador.
 
-**Hoy** no se puede: no hay servidor. **Siguiente:** T1-08.
+**Hoy** no se puede: el servidor funciona, pero no hay una orden para registrar un proveedor. **Siguiente:** T1-14.
 
 ## Qué falta para llegar
 
@@ -10,8 +10,7 @@ Revisión del 2026-12-26, con el código de KronLLM, KronDocs, KronFlow y KronLe
 
 | Falta | Por qué importa | Dónde |
 |---|---|---|
-| **Un servidor.** Hay cifrado, base de datos, propietario, proveedores, claves de API, traducción a tres protocolos y envío a lo compatible con OpenAI, pero nada las une | Sin él no hay nada que integrar | E1 |
-| **Instalar sin pantalla.** El plan anterior pasaba por un asistente en el navegador | Un agente no puede usarlo | T1-14 |
+| **Instalar sin pantalla.** El servidor funciona, pero proveedores y alias solo se crean desde Python | Sin una orden, nadie puede ponerlo en marcha | T1-14 |
 | **JSON.** `response_format` se rechaza | KronLearn lo envía; muchas aplicaciones también | T1-13 |
 | **Un manual que se ejecute solo** en cada cambio | Una guía sin probar deja al agente a medias | T1-15, T1-16 |
 | **Saber si un destino es local o externo** | KronLearn y KronFlow no envían datos fuera sin consentimiento | T2-01 |
@@ -69,16 +68,15 @@ docker compose exec -T kronllm kronllm apply           # lee kronllm.toml: prove
 docker compose exec -T kronllm kronllm keys create app # escribe la clave, y solo la clave
 ```
 
-**Hecho:** T1-01 [configuración y cifrado](tests/test_core.py), T1-02 [organización por defecto](tests/test_tenancy.py), T1-03 [propietario](tests/test_installation.py) y [sesión](tests/test_access.py), T1-04 [salida de red protegida](tests/test_net.py), T1-05 [proveedores, credenciales y alias](tests/test_catalog.py) y T1-06 [envío a OpenAI, Groq, Ollama y compatibles](tests/test_sending.py), las tres con servidores simulados, y T1-07 [claves de API](tests/test_keys.py). De T1-08, la [validación de la petición](tests/test_compatible_api.py).
+**Hecho:** T1-01 [configuración y cifrado](tests/test_core.py), T1-02 [organización por defecto](tests/test_tenancy.py), T1-03 [propietario](tests/test_installation.py) y [sesión](tests/test_access.py), T1-04 [salida de red protegida](tests/test_net.py), T1-05 [proveedores, credenciales y alias](tests/test_catalog.py), T1-06 [envío a OpenAI, Groq, Ollama y compatibles](tests/test_sending.py), y T1-08 [`kronllm serve`](tests/test_server.py), las cuatro con proveedores simulados, y T1-07 [claves de API](tests/test_keys.py).
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T1-08 | `kronllm serve` | — | `/v1/models`, chat y embeddings; cancelar corta al proveedor; límite de tamaño y [cuatro tiempos](docs/arquitectura.md#tiempos-límite); nada se reintenta tras el primer dato; tras rotar la clave maestra, un servidor en marcha sigue abriendo las credenciales; revocar una clave lo corta en 5 s o menos | L |
-| T1-13 | JSON | T1-08 | `response_format` con `json_object` y `json_schema` llega al proveedor; si el modelo no lo admite, 400 que lo dice | S |
-| T1-12 | Registros y salud | T1-08 | JSON sin secretos ni contenido, probado sembrando uno; `live` y `ready`; `X-Request-Id` propio; cambios administrativos auditados | M |
-| T1-09 | Consumo | T1-08 | Tokens, latencia y resultado por petición, sin contenido; se consulta con una orden | S |
+| T1-13 | JSON | — | `response_format` con `json_object` y `json_schema` llega al proveedor; si el modelo no lo admite, 400 que lo dice | S |
+| T1-12 | Registros y salud | — | JSON sin secretos ni contenido, probado sembrando uno; `live` y `ready`; `X-Request-Id` propio; cambios administrativos auditados | M |
+| T1-09 | Consumo | — | Tokens, latencia y resultado por petición, sin contenido; se consulta con una orden | S |
 | T1-14 | Instalar sin pantalla | — | `kronllm apply` crea o actualiza lo que diga `kronllm.toml`; repetirlo no cambia nada; el archivo señala dónde está la credencial, nunca la contiene; `kronllm doctor --json` dice qué falla y cómo arreglarlo ([ADR-24](docs/decisiones.md#adr-24)) | M |
-| T1-11 | Compose y copia | T1-08, T1-14 | Un servicio y un volumen; arranca a la primera en Windows, macOS y Linux, con Ollama en el equipo o una clave de proveedor; copia y restauración con la clave maestra | M |
+| T1-11 | Compose y copia | T1-14 | Un servicio y un volumen; arranca a la primera en Windows, macOS y Linux, con Ollama en el equipo o una clave de proveedor; copia y restauración con la clave maestra | M |
 | T1-15 | Manual ejecutable | T1-11, T1-13 | La CI ejecuta cada orden de [integrar](docs/integrar.md); ejemplos en Python y JavaScript; `kronllm guide` lo escribe sin clonar el repositorio; cada error trae un código que el manual explica | M |
 | T1-16 | Prueba con agentes | T1-15 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
 | T1-17 | Publicar la 0.1 | todas | Imagen firmada, SBOM y ficha de Docker Hub; pendientes P-01, P-03 y P-05 resueltos; autorización del propietario | S |
