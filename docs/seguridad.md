@@ -44,12 +44,12 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 |---|---|---|---|
 | A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila y dirección ([ADR-13](decisiones.md#adr-13)). Una credencial no se vuelve a mostrar. **Hecho** ([cifrado](../tests/test_core.py), [credenciales y rotación](../tests/test_catalog.py)) | 0.1 |
 | A-02 | Fuga por registros, errores, trazas o depuración | Tipo «secreto» que no se imprime; error del proveedor traducido; prueba que siembra un secreto y lo busca en toda salida. **Hecho** que un nombre de campo o código ajeno no se repita ([prueba](../tests/test_canonical.py)) y que la salida de red no enseñe credenciales ni contenido ([prueba](../tests/test_net.py)) | 0.1 |
-| A-03 | Inyección SQL u omisión de la autenticación | Solo ORM en el camino de acceso; clave buscada en la instantánea por prefijo y hash comparado en tiempo constante; fuzzing de cabeceras | 0.1 |
+| A-03 | Inyección SQL u omisión de la autenticación | Solo ORM en el camino de acceso; clave buscada en la instantánea por prefijo y hash comparado en tiempo constante; fuzzing de cabeceras. **Hecha** la [comprobación de la clave](../tests/test_keys.py); falta el servidor | 0.1 |
 | A-04 | SSRF por la dirección de un proveedor | La fija un administrador. Sin redirecciones, IP resuelta y fijada en la conexión, metadatos de nube y enlace local siempre bloqueados. Redes privadas, solo si las autoriza quien instala. **Hecho** en la capa de red ([pruebas](../tests/test_net.py)); de momento solo la usa la prueba de conexión | 0.1 |
 | A-05 | Destino, credencial o política en la petición | Lista cerrada de campos ([ADR-19](decisiones.md#adr-19)) | 0.1 |
 | A-06 | Interpretar dos veces el mismo cuerpo de forma distinta | Se analiza una vez y todo decide sobre el resultado. Solo `application/json`, sin claves repetidas | 0.1 |
 | A-07 | Leer o usar datos de otra organización | Consultas siempre acotadas; prueba de cruce que recorre todas las rutas con otra organización. **Hecho** lo primero ([pruebas](../tests/test_tenancy.py)); aún no hay rutas | 0.1 base, 0.4 completa |
-| A-08 | Usar un modelo no permitido mediante alias o fallback | Permiso comprobado en cada destino; `/v1/models` y cualquier listado enseñan lo mismo que se puede usar | 0.1 base, 0.3 completa |
+| A-08 | Usar un modelo no permitido mediante alias o fallback | Permiso comprobado en cada destino; `/v1/models` y cualquier listado enseñan lo mismo que se puede usar. **Hecha** la [decisión](../tests/test_keys.py), una sola para usar y listar; falta aplicarla | 0.1 base, 0.3 completa |
 | A-09 | Gasto sin límite, por abuso o error | Límites de tamaño, tokens, ritmo y concurrencia; reserva previa; reintentos acotados | 0.1 tamaño, 0.3 y 0.4 lo demás |
 | A-10 | Falsear el consumo | Costo y tokens nunca se aceptan de la petición; el identificador de usuario es informativo | 0.1 |
 | A-11 | Datos locales que salen a un proveedor externo | Frontera de datos ([ADR-10](decisiones.md#adr-10)) | 0.2 |
@@ -66,7 +66,7 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 | A-21 | Un proyecto rebaja la protección de su organización | Mínimos que solo se endurecen | 0.4 |
 | A-22 | Dejar sin servicio a otros abriendo un corte a propósito | Un corte común exige fallos de varias claves ([cortes](arquitectura.md#cortes)) | 0.3 |
 | A-23 | Una respuesta que saca datos por una dirección o una imagen | Dominios permitidos en la salida. Hasta entonces, la aplicación no debe cargar direcciones de un modelo | 1.x |
-| A-25 | Un agente que integra KronLLM filtra una clave en su respuesta, en el registro o en el repositorio | `keys create` escribe solo la clave, para redirigirla a un archivo; `kronllm.toml` nunca contiene credenciales; el [manual](integrar.md#3-reglas) lo prohíbe y lo comprueba al final | 0.1 |
+| A-25 | Un agente que integra KronLLM filtra una clave en su respuesta, en el registro o en el repositorio | `keys create` escribe solo la clave, para redirigirla a un archivo (**hecho**, [prueba](../tests/test_keys.py)); `kronllm.toml` nunca contiene credenciales; el [manual](integrar.md#3-reglas) lo prohíbe y lo comprueba al final | 0.1 |
 
 ### Pruebas que debe haber
 
