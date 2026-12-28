@@ -41,6 +41,7 @@ EXTERNAL: dict[str, set[str]] = {
     "gateway": {"fastapi", "starlette"},
     "installation": {"django"},
     "tenancy": {"django"},
+    "usage": {"django"},
 }
 # Abren conexiones. Solo la salida protegida las usa, también si son de la biblioteca estándar.
 NETWORK = {"anyio", "httpcore2", "socket", "ssl", "http.client", "urllib.request"}

@@ -174,6 +174,8 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 
 Sin clave, `GET /health/live` dice si KronLLM responde y `GET /health/ready`, si está listo o qué le falla. Ninguna mira a los proveedores: para eso está `doctor`.
 
+`kronllm usage` suma los tokens de cada alias, y `kronllm usage --each` enseña cada petición con su `x-request-id`.
+
 ## 4. Reglas
 
 1. **La clave vive en el servidor.** Nunca en el navegador, en una app móvil, en el repositorio ni en tu respuesta al usuario.

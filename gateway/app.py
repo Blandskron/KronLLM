@@ -25,13 +25,14 @@ from core.net import Outbound, Timeouts
 from gateway import attempt, chat_completions, embeddings
 from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
-from gateway.journal import CLIENT_CLOSED, Journal
+from gateway.journal import CLIENT_CLOSED, SPENT, Journal
 from gateway.snapshot import Shared, Snapshot, snapshots
 from protocol.events import Event, Finished
 from protocol.failure import Kind, UpstreamFailure
 from protocol.model import Call, Effect, Loss
 from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
 from providers.adapter import Target
+from usage.recorder import Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
 NO_STORE = {"cache-control": "no-store"}
@@ -111,6 +112,7 @@ def _part(data: bytes, *, more: bool = True) -> Message:
 @dataclass(frozen=True)
 class _Gateway:
     snapshots: Shared[Snapshot]
+    recorder: Recorder
     outbound: Outbound
     limits: Limits
 
@@ -160,6 +162,19 @@ class _Gateway:
         note(alias=route.alias)
         return route
 
+    async def _spending(self, request: Request) -> tuple[Caller, Routes]:
+        """Para lo que gasta: si ya no se puede anotar, no se gasta."""
+        entered = await self._enter(request)
+        if self.recorder.full:
+            raise ApiError(503, "unavailable", "KronLLM no puede anotar más consumo")
+        return entered
+
+    def _spent(self, request: Request, caller: Caller, route: Route, kind: str) -> Spent:
+        """Desde aquí la petición cuenta, acabe como acabe."""
+        spent = Spent(caller, kind, route.alias, route.provider, route.model)
+        request.scope[SPENT] = spent
+        return spent
+
     def _target(self, route: Route) -> Target:
         if route.target is None:
             text = "KronLLM no puede abrir la credencial del proveedor: hay que volver a darla"
@@ -178,31 +193,34 @@ class _Gateway:
         return _json(_model(self._find(caller, routes, request.path_params["alias"])))
 
     async def chat(self, request: Request) -> Response:
-        caller, routes = await self._enter(request)
+        caller, routes = await self._spending(request)
         body = await self._read(request)
         alias, parsed = chat_completions.parse_request(body)
         call, losses = parsed.value, parsed.losses
         note(stream=call.stream)
         route = self._find(caller, routes, alias)
+        spent = self._spent(request, caller, route, "chat")
+        spent.stream = call.stream
         target = self._target(route)
         if broken := tuple(loss for loss in losses if loss.effect is Effect.CONTRACT):
             raise CannotExpress(broken)
         if not call.stream:
-            work = self._complete(route, target, call, losses)
+            work = self._complete(route, target, call, losses, spent)
             return await _unless_gone(request.receive, work)
         encoder = chat_completions.StreamEncoder(
             alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
         )
 
         async def relay(scope: Scope, receive: Receive, send: Send) -> None:
-            await self._relay(scope, receive, send, route, target, call, losses, encoder)
+            await self._relay(scope, receive, send, route, target, call, losses, encoder, spent)
 
         return _Stream(relay)
 
     async def embed(self, request: Request) -> Response:
-        caller, routes = await self._enter(request)
+        caller, routes = await self._spending(request)
         alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
         route = self._find(caller, routes, alias)
+        spent = self._spent(request, caller, route, "embeddings")
         target = self._target(route)
 
         async def work() -> Response:
@@ -210,6 +228,7 @@ class _Gateway:
                 found = await attempt.embed(
                     self.outbound, route.adapter, target, embed, self._patient()
                 )
+            spent.usage = found.usage
             return _json(embeddings.build_response(found, alias, in_base64))
 
         return await _unless_gone(request.receive, work())
@@ -229,13 +248,14 @@ class _Gateway:
             raise UpstreamFailure(Kind.UNCERTAIN) from None
 
     async def _complete(
-        self, route: Route, target: Target, call: Call, losses: tuple[Loss, ...]
+        self, route: Route, target: Target, call: Call, losses: tuple[Loss, ...], spent: Spent
     ) -> Response:
         async with self._total():
             answer = await attempt.complete(
                 self.outbound, route.adapter, target, call, self._patient()
             )
         response = answer.value
+        spent.usage = response.usage
         with _already_paid():
             built = chat_completions.build_response(response, route.alias, int(time.time()))
         return _json(built, _dropped((*losses, *answer.losses, *response.losses)))
@@ -250,6 +270,7 @@ class _Gateway:
         call: Call,
         losses: tuple[Loss, ...],
         encoder: chat_completions.StreamEncoder,
+        spent: Spent,
     ) -> None:
         started = False
         timeouts = Timeouts(self.limits.connect, self.limits.idle, self.limits.first)
@@ -259,6 +280,8 @@ class _Gateway:
                 attempt.stream(self.outbound, route.adapter, target, call, timeouts) as answer,
             ):
                 async for event in answer.value:
+                    if isinstance(event, Finished):
+                        spent.usage = event.usage
                     with _already_paid():
                         data = encoder.feed(event)
                     if not started:
@@ -367,20 +390,23 @@ def create_app(
     """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base."""
     outbound, current = Outbound(private), snapshots()
     health = Shared(failing, "health")
-    gateway = _Gateway(current, outbound, limits)
+    recorder = Recorder()
+    gateway = _Gateway(current, recorder, outbound, limits)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        recorder.start()
         try:
             yield
         finally:
-            # A la vez: si la base no responde, cada una espera hasta 5 segundos.
-            await asyncio.gather(current.close(), health.close())
+            # A la vez: si la base no responde, cada uno espera hasta 5 segundos.
+            saved = asyncio.to_thread(recorder.close)
+            await asyncio.gather(current.close(), health.close(), saved)
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)
     app.add_exception_handler(HTTPException, _no_route)
-    app.add_middleware(Journal)
+    app.add_middleware(Journal, record=recorder.add)
     for method, path, handler in (
         ("GET", "/health/live", _live),
         ("GET", "/health/ready", _ready(health)),

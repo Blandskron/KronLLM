@@ -109,6 +109,9 @@ model = "modelo-real"
     journal.seek(0)
     [line] = map(json.loads, journal)
     assert (line["alias"], line["status"]) == ("asistente", 200)
+    # Al apagar se guarda lo pendiente.
+    [spent] = json.loads(kronllm("usage", "--json"))["totals"]
+    assert (spent["requests"], spent["input_tokens"]) == (1, 7)
 """
 
 

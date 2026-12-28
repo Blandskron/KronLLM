@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas y auditoría. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas, auditoría y consumo. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `routing`, `usage`, `console` ni `api`.
+`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `routing`, `console` ni `api`.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -207,9 +207,11 @@ sequenceDiagram
 
 ### Si falla la base de datos
 
-**Hoy** se sigue con lo último leído, sin hacer esperar a nadie; si no se había leído nada, 503. `/health/ready` responde 503 ([pruebas](../tests/test_server.py)). **No reinicies por eso:** el proceso perdería la copia con la que sigue atendiendo. El resto de esta sección llega con el consumo (T1-09).
+**Hoy** se sigue con lo último leído, sin hacer esperar a nadie; si no se había leído nada, 503. `/health/ready` responde 503 ([pruebas](../tests/test_server.py)). **No reinicies por eso:** el proceso perdería la copia con la que sigue atendiendo.
 
-Las peticiones con presupuesto o límite estricto se rechazan con 503. Las demás siguen con la instantánea y su consumo queda en una cola acotada en memoria; si se llena, también se rechazan. Lo perdido en un corte se cuenta y se publica como métrica.
+**El consumo espera en memoria,** hasta 10 000 peticiones ([código](../usage/recorder.py), [pruebas](../tests/test_usage.py)). Llena, chat y embeddings responden 503 `unavailable`: aceptar más sería gastar sin poder contarlo. Al volver la base se guarda todo.
+
+**Lo que falta:** rechazar con 503 lo que tenga presupuesto o límite estricto, cuando existan, y publicar lo perdido como métrica.
 
 ## API
 
@@ -437,6 +439,24 @@ Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas s
 - **Solo se añade.** KronLLM no cambia ni borra un hecho; quien administra la base, sí podría.
 - **`actor`** es `terminal`, `setup_code` o, si nadie lo dijo, `unknown`. Quien ejecuta órdenes en el servidor no se identifica como persona.
 - **No caduca** todavía, y cambiar la base a mano no deja rastro.
+
+### Consumo
+
+Cada petición de chat o embeddings que llega a un alias deja una fila: alias, clave, proveedor, modelo, tokens, tiempo y resultado. Nunca el contenido ([código](../usage/services.py), [pruebas](../tests/test_usage.py)).
+
+| Orden | Enseña |
+|---|---|
+| `kronllm usage` | Peticiones, fallidas, tokens y tiempo medio por alias, de 30 días |
+| `kronllm usage --by key`, `--by provider` | Lo mismo por clave, o por proveedor y modelo |
+| `kronllm usage --days 7 --json` | Otro plazo, y para un programa |
+| `kronllm usage --each` | Cada petición, una por línea en JSON, con el `request_id` de su respuesta |
+
+- **Los tokens los dice el proveedor,** nunca la petición. Los que faltan son desconocidos, no cero: la columna `sin dato` cuenta en cuántas peticiones, y la suma no las incluye. Pasa si la petición falla, se corta o el proveedor no los informa.
+- **«Fallidas»** incluye las que abandonó la aplicación.
+- **No se cuentan** las que no llegan a un alias: sin clave, con un modelo desconocido o mal escritas. Están en el [registro](#registros).
+- **`first_ms`** es lo que tarda en empezar un stream; `duration_ms`, todo.
+- **Se escribe por lotes cada segundo** ([ADR-03](decisiones.md#adr-03)). Al apagar se guarda lo pendiente, con 5 segundos de margen; lo que no quepa se dice en el registro. Si el proceso muere de golpe se pierde lo último, un segundo más o menos.
+- **Sin costo** ni caducidad todavía.
 
 ### Lo que falta
 

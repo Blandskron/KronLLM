@@ -43,10 +43,10 @@ contract = [
 
 # Listas de permitidos: nada ajeno al producto entra en los paquetes.
 [tool.hatch.build.targets.wheel]
-packages = ["access", "audit", "catalog", "config", "core", "gateway", "installation", "protocol", "providers", "tenancy"]
+packages = ["access", "audit", "catalog", "config", "core", "gateway", "installation", "protocol", "providers", "tenancy", "usage"]
 
 [tool.hatch.build.targets.sdist]
-only-include = ["access", "audit", "catalog", "config", "core", "gateway", "installation", "protocol", "providers", "tenancy"]
+only-include = ["access", "audit", "catalog", "config", "core", "gateway", "installation", "protocol", "providers", "tenancy", "usage"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

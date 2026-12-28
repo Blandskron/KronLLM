@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "catalog",
     "installation",
     "tenancy",
+    "usage",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
