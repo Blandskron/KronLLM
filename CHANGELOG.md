@@ -14,6 +14,9 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 - Claves de API con `kronllm keys create`, `list` y `revoke`: limitadas a unos alias, con caducidad y revocables.
 - Envío de chat, herramientas y embeddings a OpenAI, Groq, Ollama y compatibles, con y sin streaming, probado con un servidor simulado. Lo que un proveedor ignoraría se rechaza antes de enviarlo.
 - Respuestas en JSON con `response_format`, como `json_object` o `json_schema`. Si el modelo no lo admite, 400 `unsupported_capability` que lo dice.
+- `kronllm serve` escribe en su salida estándar una línea JSON por petición, sin contenido, claves ni direcciones. Cada respuesta lleva su `X-Request-Id`, y se devuelve el `X-Correlation-Id` recibido si es un UUID o una traza.
+- `/health/live` y `/health/ready`, sin clave: si el proceso responde, y si la base, sus migraciones y la clave maestra están listas.
+- `kronllm audit` enseña cada cambio de proveedores, credenciales, alias, claves, propietario y clave maestra. Solo se añade. Lo anterior a esta versión no consta.
 - `kronllm rotate-master-key` cambia la clave maestra y vuelve a cifrar las credenciales.
 - Base de datos en SQLite o PostgreSQL, con una organización y un proyecto por defecto.
 - Órdenes `kronllm migrate`, `setup-code`, `create-owner` y `recover-owner`: preparar la instancia, crear a su propietario una sola vez y recuperar su acceso. Sesión con límite de intentos, aún sin pantalla.

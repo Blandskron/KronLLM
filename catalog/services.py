@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import QuerySet
 
+from audit.services import record
 from catalog.models import Alias, Credential, Provider
 from core import master_key
 from core.cipher import CannotOpen, Cipher, Place, Purpose
@@ -97,8 +98,9 @@ def save_provider(
     url = _base_url(chosen)
     with transaction.atomic():
         lock()
-        provider = Provider.objects.in_organization(organization).filter(name=name).first()
-        provider = provider or Provider(organization=organization, name=name)
+        found = Provider.objects.in_organization(organization).filter(name=name).first()
+        before = None if found is None else (found.kind, found.base_url)
+        provider = found or Provider(organization=organization, name=name)
         stored = _credentials(provider).exists()
         if credential is None and stored and provider.base_url != url:
             # Enviar la guardada a otro servidor sería regalársela.
@@ -107,11 +109,15 @@ def save_provider(
             raise CatalogError(f"un proveedor «{kind}» necesita credencial")
         provider.kind, provider.base_url = kind, url
         provider.save()
+        if before != (kind, url):
+            action = "provider.create" if before is None else "provider.update"
+            record(action, name, organization_id=organization.pk, kind=kind, base_url=url)
         if credential is not None and not _holds(provider, credential):
             sealed = cipher().seal(credential, place(provider))
             Credential.objects.in_organization(organization).update_or_create(
                 provider=provider, defaults={"organization": organization, "sealed": sealed}
             )
+            record("credential.set", name, organization_id=organization.pk)
     return provider
 
 
@@ -123,11 +129,16 @@ def save_alias(organization: Organization, name: str, *, provider: str, model: s
     with transaction.atomic():
         lock()
         target = find_provider(organization, provider)
-        alias, _ = Alias.objects.in_organization(organization).update_or_create(
+        aliases = Alias.objects.in_organization(organization)
+        before = aliases.filter(name=name).values_list("provider_id", "model").first()
+        alias, _ = aliases.update_or_create(
             name=name,
             defaults={"provider": target, "model": model},
             create_defaults={"organization": organization, "provider": target, "model": model},
         )
+        if before != (target.pk, model):
+            action = "alias.create" if before is None else "alias.update"
+            record(action, name, organization_id=organization.pk, provider=provider, model=model)
     return alias
 
 

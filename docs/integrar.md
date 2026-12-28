@@ -169,6 +169,10 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 - **Un stream puede fallar después de un 200.** Entonces llega un `error` dentro y no llega `[DONE]`. El SDK de OpenAI para Python lo lanza como excepción.
 - **`x-should-retry: false`** acompaña a lo que no conviene repetir. El SDK de Python lo respeta; si llamas por HTTP, respétalo tú.
 - **`x-kronllm-dropped-params`** dice qué se omitió porque ese modelo no lo admite.
+- **`x-request-id`** va en toda respuesta. Anótalo al registrar un error: con él, quien administra KronLLM encuentra la petición en la salida de `serve`. En el SDK de Python es `error.request_id`.
+- **`x-correlation-id`,** si la aplicación envía un UUID o una traza hexadecimal, se devuelve y se anota al lado.
+
+Sin clave, `GET /health/live` dice si KronLLM responde y `GET /health/ready`, si está listo o qué le falla. Ninguna mira a los proveedores: para eso está `doctor`.
 
 ## 4. Reglas
 

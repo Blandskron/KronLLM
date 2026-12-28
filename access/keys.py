@@ -15,11 +15,13 @@ from hashlib import sha256
 from hmac import compare_digest
 from uuid import UUID
 
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from access.models import ApiKey
 from access.services import AccessError
+from audit.services import record
 from core.secret import Secret
 from tenancy.models import Organization
 from tenancy.services import default_project
@@ -66,15 +68,24 @@ def create_key(
         raise AccessError(f"una clave dura entre 1 y {MAX_LIFETIME.days} días")
     identifier = _random(ID_ALPHABET, ID_LENGTH)
     key = f"kllm_{identifier}_{_random(SECRET_ALPHABET, SECRET_LENGTH)}"
-    row = ApiKey.objects.create(
-        organization=organization,
-        project=default_project(organization),
-        name=name,
-        identifier=identifier,
-        hash=_hash(key),
-        aliases=None if aliases is None else sorted(set(aliases)),
-        expires_at=None if lifetime is None else timezone.now() + lifetime,
-    )
+    with transaction.atomic():
+        row = ApiKey.objects.create(
+            organization=organization,
+            project=default_project(organization),
+            name=name,
+            identifier=identifier,
+            hash=_hash(key),
+            aliases=None if aliases is None else sorted(set(aliases)),
+            expires_at=None if lifetime is None else timezone.now() + lifetime,
+        )
+        record(
+            "api_key.create",
+            str(row),
+            organization_id=organization.pk,
+            name=name,
+            aliases=row.aliases,
+            expires_at=None if row.expires_at is None else row.expires_at.isoformat(),
+        )
     return row, Secret(key)
 
 
@@ -87,10 +98,13 @@ def revoke_key(organization: Organization, text: str) -> ApiKey:
     match = IDENTIFIER.fullmatch(text) or KEY.fullmatch(text)
     rows = ApiKey.objects.in_organization(organization)
     rows = rows.filter(identifier=match[1]) if match else rows.none()
-    # Repetirlo conserva la primera fecha.
-    rows.filter(revoked_at=None).update(revoked_at=timezone.now())
-    if (row := rows.first()) is None:
-        raise AccessError("no hay ninguna clave con ese identificador: míralos con «keys list»")
+    with transaction.atomic():
+        # Repetirlo conserva la primera fecha.
+        revoked = rows.filter(revoked_at=None).update(revoked_at=timezone.now())
+        if (row := rows.first()) is None:
+            raise AccessError("no hay ninguna clave con ese identificador: míralos con «keys list»")
+        if revoked:
+            record("api_key.revoke", str(row), organization_id=organization.pk, name=row.name)
     return row
 
 
@@ -104,6 +118,8 @@ class Caller:
     key_id: UUID
     organization_id: UUID
     project_id: UUID
+    # La parte pública, para el registro.
+    key: str
     # ``None`` es todos.
     aliases: frozenset[str] | None
 
@@ -151,6 +167,7 @@ def load_keys() -> Keys:
                     row.pk,
                     row.organization_id,
                     row.project_id,
+                    str(row),
                     None if row.aliases is None else frozenset(row.aliases),
                 ),
             )

@@ -50,7 +50,7 @@ def test_a_key_opens_and_says_who_it_is(mine: Organization) -> None:
     caller = find(key)
 
     assert re.fullmatch(r"kllm_[0-9a-z]{12}_[0-9A-Za-z]{43}", key)
-    assert caller == Caller(row.pk, mine.pk, default_project(mine).pk, None)
+    assert caller == Caller(row.pk, mine.pk, default_project(mine).pk, str(row), None)
     assert new(mine)[1] != key
 
 

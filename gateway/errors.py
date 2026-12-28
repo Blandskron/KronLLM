@@ -6,12 +6,12 @@ cobrarse, o repetirla no arregla nada, se les pide que no lo hagan con ``x-shoul
 
 import logging
 import math
-import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from fastapi.responses import Response
 
+from core.logs import place
 from gateway.attempt import CannotExpress
 from gateway.chat_completions import Unsupported
 from protocol.failure import Kind, UpstreamFailure
@@ -81,9 +81,7 @@ def describe(error: Exception) -> ApiError:
         case Unavailable():
             return ApiError(503, "unavailable", "KronLLM no puede leer su configuración")
     # Solo el tipo y el sitio: el mensaje podría llevar contenido.
-    place = traceback.extract_tb(error.__traceback__)[-1:]
-    where = f"{place[0].filename}:{place[0].lineno}" if place else "?"
-    log.error("fallo interno: %s en %s", type(error).__name__, where)
+    log.error("fallo interno: %s en %s", type(error).__name__, place(error))
     return ApiError(500, "internal_error", "KronLLM falló", headers=NO_RETRY)
 
 

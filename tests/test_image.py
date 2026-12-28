@@ -90,7 +90,8 @@ model = "modelo-real"
     key = kronllm("keys", "create", "app")
     provider.reply(Reply(body=b'{"data": [{"id": "modelo-real"}]}'), chat("Hola"))
     assert json.loads(kronllm("doctor", "--json"))["ok"]
-    server = subprocess.Popen(["kronllm", "serve", "--host", "0.0.0.0"])
+    journal = open("/data/journal", "w+")
+    server = subprocess.Popen(["kronllm", "serve", "--host", "0.0.0.0"], stdout=journal)
     question = {"model": "asistente", "messages": [{"role": "user", "content": "Hola"}]}
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     address = "http://127.0.0.1:8070/v1/chat/completions"
@@ -101,8 +102,13 @@ model = "modelo-real"
             break
         except urllib.error.URLError:
             time.sleep(0.1)
+    for probe in ("live", "ready"):
+        assert urllib.request.urlopen(f"http://127.0.0.1:8070/health/{probe}").status == 200
     server.terminate()
     assert server.wait(20) in {0, -15}  # -15: terminó por la señal, después de cerrar
+    journal.seek(0)
+    [line] = map(json.loads, journal)
+    assert (line["alias"], line["status"]) == ("asistente", 200)
 """
 
 
