@@ -3,7 +3,8 @@
 Google lo llama «legacy» y recomienda su Interactions API; la elección está en ADR-06.
 Fuentes, consultadas el 2026-12-23: el esquema
 https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta (revisión 20261222) y
-https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true.
+https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true. Para el formato, el
+2026-12-28, https://ai.google.dev/gemini-api/docs/structured-output: ignora partes del esquema.
 """
 
 from protocol.events import (
@@ -120,6 +121,11 @@ def _generation(call: Call, losses: Losses) -> Object:
         thinking["thinkingLevel"] = LEVELS[call.effort]
     if call.show_reasoning:
         thinking["includeThoughts"] = True
+    wanted = call.response_format
+    if wanted and wanted.strict:
+        losses.add("strict", Effect.CONTRACT)
+    if wanted and wanted.description is not None:
+        losses.add("response_format.description", Effect.CONTEXT)
     options: Object = {
         "maxOutputTokens": call.max_output_tokens,
         "temperature": call.temperature,
@@ -127,6 +133,9 @@ def _generation(call: Call, losses: Losses) -> Object:
         "stopSequences": list(call.stop) or None,
         "seed": call.seed,
         "thinkingConfig": thinking or None,
+        "responseMimeType": "application/json" if wanted else None,
+        # ``responseFormat`` es más nuevo, pero su esquema y su SDK no coinciden en la forma.
+        "responseJsonSchema": wanted.schema if wanted else None,
     }
     return {name: value for name, value in options.items() if value is not None}
 

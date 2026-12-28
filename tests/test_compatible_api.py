@@ -10,6 +10,7 @@ from samples import (
     GEMINI_STREAM,
     OPENAI_TOOLS_STREAM,
     PIXEL,
+    SCHEMA,
     pieces,
     published,
     sse,
@@ -25,7 +26,7 @@ from gateway.chat_completions import (
     wants_usage,
 )
 from protocol.events import BlockDelta, BlockStart, collect
-from protocol.model import Effect, Image, Loss, Reasoning, Response, Stop, Text
+from protocol.model import Effect, Image, JsonFormat, Loss, Reasoning, Response, Stop, Text
 from protocol.reading import Json, Malformed, Object, loads
 from providers import chat_completions, gemini, messages
 from providers.sse import Decoder, SSEParser, decode
@@ -233,7 +234,13 @@ def test_a_full_request() -> None:
     [
         ({"n": 2}, "n"),
         ({"api_base": "http://169.254.169.254"}, "api_base"),
-        ({"response_format": {"type": "json_object"}}, "response_format"),
+        ({"response_format": {"type": "grammar"}}, "response_format.type"),
+        ({"response_format": {}}, "response_format.type"),
+        ({"response_format": {"type": "json_object", "schema": {}}}, "response_format.schema"),
+        (
+            {"response_format": {"type": "json_schema", "json_schema": {"extra": 1}}},
+            "response_format.json_schema.extra",
+        ),
         ({"tools": [{"type": "web_search"}]}, "tools.type"),
         ({"messages": [{"role": "user", "content": "a", "name": "b"}]}, "messages[0].name"),
         (
@@ -263,6 +270,16 @@ def test_nothing_is_ignored_in_silence(extra: Object, param: str) -> None:
         ({"top_p": 1.1}, "top_p"),
         ({"stream": True, "stream_options": "texto"}, "stream_options"),
         ({"stream_options": {"include_usage": True}}, "stream_options"),
+        ({"response_format": "json"}, "response_format"),
+        ({"response_format": {"type": "json_schema"}}, "response_format.json_schema"),
+        (
+            {"response_format": {"type": "json_schema", "json_schema": {"name": "a"}}},
+            "response_format.json_schema.schema",
+        ),
+        (
+            {"response_format": {"type": "json_schema", "json_schema": {"schema": {}}}},
+            "response_format.json_schema.name",
+        ),
     ],
 )
 def test_an_impossible_setting_is_rejected_before_paying(extra: Object, where: str) -> None:
@@ -284,6 +301,33 @@ def test_the_edges_of_each_setting_are_valid(extra: Object) -> None:
 
     assert call.value.max_output_tokens == 5
     assert (call.value.temperature, call.value.top_p) == (extra["temperature"], extra["top_p"])
+
+
+@pytest.mark.parametrize(
+    ("asked", "expected"),
+    [
+        (None, None),
+        ({"type": "text"}, None),
+        ({"type": "json_object"}, JsonFormat()),
+        (
+            {"type": "json_schema", "json_schema": {"name": "t", "schema": SCHEMA, "strict": None}},
+            JsonFormat(SCHEMA, "t"),
+        ),
+        (
+            {
+                "type": "json_schema",
+                "json_schema": {"name": "t", "description": "d", "schema": {}, "strict": True},
+            },
+            JsonFormat({}, "t", "d", strict=True),
+        ),
+    ],
+    ids=["nada", "texto", "objeto", "esquema", "completo"],
+)
+def test_the_format_of_the_answer(asked: Json, expected: JsonFormat | None) -> None:
+    _, call = parse_request({"model": "a", "messages": [QUESTION], "response_format": asked})
+
+    assert call.value.response_format == expected
+    assert call.losses == ()
 
 
 def test_usage_is_only_promised_to_who_asks_for_it() -> None:

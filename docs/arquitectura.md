@@ -259,6 +259,9 @@ Ida y vuelta con el **mismo** proveedor: el turno del asistente vuelve igual que
 | Instrucciones a mitad de la conversación | Igual | `contract` si el modelo no las admite | `contract` |
 | Una sola llamada a la vez | Igual | Igual | `contract` |
 | `strict` en una herramienta | Igual | Igual | `contract` |
+| Respuesta en JSON con esquema | Igual | Igual | Igual; `contract` con `strict`: ignora partes del esquema |
+| Respuesta en JSON sin esquema | Igual | `contract`: siempre lo exige | Igual |
+| Descripción de ese esquema | Igual | `context` | `context` |
 | `temperature`, `top_p` | Igual | `style`: retirados en la API `2026-10-21` | Igual |
 | `seed` | Igual | `style` | Igual |
 | Esfuerzo de razonamiento | Igual | `style` en `minimal` | `style` en `none` y `max` |
@@ -273,9 +276,13 @@ Entre los que hablan Chat Completions también hay diferencias ([perfiles](../pr
 | `tool_choice` distinto de `auto`, `strict`, una sola llamada a la vez, imagen por dirección | Igual | Igual | `contract`: lo ignora | Igual: no se puede saber |
 | `tool_choice: none` | Igual | Igual | `context`: se envía sin herramientas | Igual |
 | Detalle de una imagen | Igual | Igual | `style` | Igual |
+| JSON con esquema, en streaming o con herramientas | Igual | `contract`: dice que no lo admite | Igual | Igual |
+| Descripción de ese esquema | Igual | Igual | `context`: no la lee | Igual |
 | Tamaño de los embeddings | Igual | `contract`: no lo documenta | Igual | Igual |
 
 **Groq** puede mezclar el razonamiento con el texto, entre `<think>` y `</think>`, en los modelos que lo hacen por defecto. Pedirlo aparte depende del modelo, así que queda para cuando haya [capacidades](#capacidades).
+
+**Si el modelo no admite `response_format`,** lo dice el proveedor: su 400 señala ese campo y sale como `unsupported_capability`, no como un rechazo cualquiera ([código](../providers/compatible.py)). Si no lo señala, sale como `provider_rejected`. Saberlo antes de enviar también es cosa de las capacidades.
 
 Al recibir, se declaran como `context` las citas de Gemini y las herramientas que ejecuta el proveedor. Hacia Chat Completions no caben una imagen generada ni los finales `paused`, `failed` y `other`: son un error, no un `stop` falso.
 

@@ -10,10 +10,12 @@ from typing import Any
 import pytest
 from samples import (
     ANTHROPIC_HARD,
+    FORECAST,
     GEMINI_HARD,
     GEMINI_STREAM,
     OPENAI_TOOLS_STREAM,
     PICTURE,
+    SCHEMA,
     WEATHER,
     ask,
     follow,
@@ -30,6 +32,7 @@ from protocol.model import (
     Call,
     Effect,
     Image,
+    JsonFormat,
     Loss,
     Message,
     Opaque,
@@ -344,6 +347,7 @@ FULL = Call(
     seed=7,
     effort="minimal",
     show_reasoning=True,
+    response_format=FORECAST,
 )
 
 
@@ -361,12 +365,47 @@ def test_every_loss_of_a_full_request_is_declared() -> None:
         Loss("temperature", style),
         Loss("top_p", style),
         Loss("seed", style),
+        Loss("response_format.description", context),
     }
     assert set(gemini.build_request(FULL).losses) == {
         Loss("posición de las instrucciones", contract),
         Loss("imagen por dirección", contract),
         Loss("parallel_tool_calls", contract),
+        Loss("strict", contract),
+        Loss("response_format.description", context),
     }
+
+
+@pytest.mark.parametrize("effort", [None, "none", "high"])
+def test_a_schema_for_the_answer_reaches_each_provider(effort: Any) -> None:
+    call = Call(ask().messages, effort=effort, response_format=JsonFormat(SCHEMA, "tiempo"))
+
+    openai: Any = chat_completions.build_request(call, "gpt")
+    claude, google = to_anthropic(call), gemini.build_request(call)
+
+    assert openai.value["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "tiempo", "schema": SCHEMA},
+    }
+    config = claude.value["output_config"]
+    assert config.pop("format") == {"type": "json_schema", "schema": SCHEMA}
+    # El esfuerzo va en el mismo campo: ninguno pisa al otro.
+    assert config == ({"effort": "high"} if effort == "high" else {})
+    generation: Any = google.value["generationConfig"]
+    assert generation["responseMimeType"] == "application/json"
+    assert generation["responseJsonSchema"] == SCHEMA
+    assert openai.losses == claude.losses == ()
+
+
+def test_any_json_reaches_who_has_it() -> None:
+    call = Call(ask().messages, response_format=JsonFormat())
+
+    openai, google = chat_completions.build_request(call, "gpt"), gemini.build_request(call)
+
+    assert openai.value["response_format"] == {"type": "json_object"}
+    assert google.value["generationConfig"] == {"responseMimeType": "application/json"}
+    assert openai.losses == google.losses == ()
+    assert to_anthropic(call).losses == (Loss("json_object", Effect.CONTRACT),)
 
 
 def test_anthropic_keeps_later_instructions_in_place_if_the_model_can() -> None:

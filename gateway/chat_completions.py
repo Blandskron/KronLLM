@@ -14,6 +14,7 @@ from protocol.model import (
     Effect,
     Effort,
     Image,
+    JsonFormat,
     Losses,
     Lossy,
     Message,
@@ -53,7 +54,7 @@ STOPS = {
 FIELDS = {
     *("model", "messages", "tools", "tool_choice", "parallel_tool_calls", "stop", "seed"),
     *("max_completion_tokens", "max_tokens", "temperature", "top_p", "reasoning_effort"),
-    *("stream", "stream_options"),
+    *("response_format", "stream", "stream_options"),
 }
 EFFORTS = get_args(Effort.__value__)
 
@@ -140,6 +141,7 @@ def parse_request(body: Object) -> tuple[str, Lossy[Call]]:
         stop=_stop(body.get("stop")),
         seed=_seed(body.get("seed")),
         effort=cast(Effort | None, effort),
+        response_format=_format(body.get("response_format")),
         stream=as_bool(body.get("stream"), "stream") or False,
     )
     return as_text(body.get("model"), "model"), Lossy(call, tuple(losses))
@@ -181,6 +183,33 @@ def _tool_choice(value: Json) -> ToolChoice | None:
         case {"type": "function", "function": {"name": str(name)}}:
             return ToolChoice("tool", name)
     raise Unsupported("tool_choice")
+
+
+def _format(value: Json) -> JsonFormat | None:
+    if value is None:
+        return None
+    where = "response_format"
+    entry = as_object(value, where)
+    match entry.get("type"):
+        case "text":  # lo que se hace sin pedir nada
+            only(entry, where, "type")
+            return None
+        case "json_object":
+            only(entry, where, "type")
+            return JsonFormat()
+        case "json_schema":
+            only(entry, where, "type", "json_schema")
+            where = f"{where}.json_schema"
+            wanted = as_object(entry.get("json_schema"), where)
+            only(wanted, where, "name", "description", "schema", "strict")
+            return JsonFormat(
+                # OpenAI no lo exige, pero sin él Ollama respondería texto sin avisar.
+                as_object(wanted.get("schema"), f"{where}.schema"),
+                as_text(wanted.get("name"), f"{where}.name"),
+                as_optional_text(wanted.get("description"), f"{where}.description"),
+                as_bool(wanted.get("strict"), f"{where}.strict"),
+            )
+    raise Unsupported(f"{where}.type")
 
 
 def _message(entry: Object, where: str, losses: Losses) -> Message:

@@ -1,6 +1,7 @@
 """Anthropic Messages, versión de la API ``2026-10-21``.
 
-Fuente: https://platform.claude.com/docs/en/api/messages/create, consultada el 2026-12-23.
+Fuentes: https://platform.claude.com/docs/en/api/messages/create, consultada el 2026-12-23, y
+https://platform.claude.com/docs/en/build-with-claude/structured-outputs, el 2026-12-28.
 """
 
 from protocol.events import (
@@ -20,6 +21,7 @@ from protocol.model import (
     Effect,
     Extensions,
     Image,
+    JsonFormat,
     Losses,
     Lossy,
     Message,
@@ -101,6 +103,8 @@ def build_request(
     if call.stream:
         body["stream"] = True
     _reasoning(call, body, losses)
+    if call.response_format:
+        _format(call.response_format, body, losses)
     for name, value in (
         ("temperature", call.temperature),
         ("top_p", call.top_p),
@@ -217,6 +221,19 @@ def _reasoning(call: Call, body: Object, losses: Losses) -> None:
     if call.effort is not None or call.show_reasoning:
         display = "summarized" if call.show_reasoning else "omitted"
         body["thinking"] = {"type": "adaptive", "display": display}
+
+
+def _format(wanted: JsonFormat, body: Object, losses: Losses) -> None:
+    if wanted.schema is None:
+        losses.add("json_object", Effect.CONTRACT)
+        return
+    if wanted.description is not None:
+        losses.add("response_format.description", Effect.CONTEXT)
+    config = as_object(body.get("output_config", {}), "output_config")
+    body["output_config"] = {
+        **config,
+        "format": {"type": "json_schema", "schema": wanted.schema},
+    }
 
 
 # --- Desde el proveedor

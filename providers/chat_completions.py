@@ -25,6 +25,7 @@ from protocol.model import (
     Effect,
     Extensions,
     Image,
+    JsonFormat,
     Losses,
     Lossy,
     Message,
@@ -61,8 +62,11 @@ class Dialect:
     reasoning_field: str | None = None
     max_tokens_field: str = "max_completion_tokens"
     # Lo que acepta sin hacerle caso: ``tool_choice``, ``parallel_tool_calls``, ``strict``,
-    # ``image_url``, ``detail`` o ``dimensions``. Se declara antes de enviar.
+    # ``image_url``, ``detail``, ``dimensions`` o ``response_format.description``. Se declara antes
+    # de enviar.
     ignores: frozenset[str] = frozenset()
+    # Si un esquema para la respuesta puede ir con streaming o con herramientas.
+    schema_combines: bool = True
     base64_vectors: bool = True
 
 
@@ -88,6 +92,8 @@ def build_request(call: Call, model: str, dialect: Dialect = OPENAI) -> Lossy[Ob
     body: Object = {"model": model, "messages": messages}
     if call.tools:
         body |= _tools(call, dialect, losses)
+    if call.response_format:
+        body["response_format"] = _format(call.response_format, call, dialect, losses)
     options: Object = {
         dialect.max_tokens_field: call.max_output_tokens,
         "temperature": call.temperature,
@@ -136,6 +142,26 @@ def _tool(tool: Tool) -> Object:
         if value is not None:
             function[name] = value
     return {"type": "function", "function": function}
+
+
+def _format(wanted: JsonFormat, call: Call, dialect: Dialect, losses: Losses) -> Object:
+    if wanted.schema is None:
+        return {"type": "json_object"}
+    if call.stream and not dialect.schema_combines:
+        losses.add("json_schema con streaming", Effect.CONTRACT)
+    if call.tools and not dialect.schema_combines:
+        losses.add("json_schema con herramientas", Effect.CONTRACT)
+    fields: Object = {
+        "name": wanted.name,
+        "description": wanted.description,
+        "schema": wanted.schema,
+        "strict": wanted.strict,
+    }
+    if wanted.description is not None and "response_format.description" in dialect.ignores:
+        losses.add("response_format.description", Effect.CONTEXT)
+        del fields["description"]
+    known: Object = {name: value for name, value in fields.items() if value is not None}
+    return {"type": "json_schema", "json_schema": known}
 
 
 def _message(message: Message, dialect: Dialect, losses: Losses) -> list[Json]:

@@ -28,6 +28,7 @@ class Upstream:
     code: str
     # Seguro que no se cobró, y dentro de un momento puede ir bien.
     again: bool = False
+    param: str | None = None
 
 
 UPSTREAM = {
@@ -39,6 +40,7 @@ UPSTREAM = {
     Kind.CREDENTIAL: Upstream(502, "provider_credential"),
     Kind.NOT_FOUND: Upstream(502, "provider_model_not_found"),
     Kind.REJECTED: Upstream(400, "provider_rejected"),
+    Kind.FORMAT: Upstream(400, "unsupported_capability", param="response_format"),
     Kind.SERVER: Upstream(502, "provider_failed"),
     Kind.UNCERTAIN: Upstream(502, "provider_interrupted"),
 }
@@ -92,4 +94,4 @@ def _upstream(error: UpstreamFailure) -> ApiError:
         headers["retry-after"] = str(math.ceil(error.retry_after))
     # Su código solo lleva letras y guiones bajos, y ayuda: «context_length_exceeded».
     detail = f" ({error.code})" if error.code not in {None, "desconocido"} else ""
-    return ApiError(known.status, known.code, f"{error}{detail}", headers=headers)
+    return ApiError(known.status, known.code, f"{error}{detail}", known.param, headers)

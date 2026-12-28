@@ -29,13 +29,26 @@ class Profile:
     default_tag: str | None = None
 
 
-# Su SDK no conoce ``dimensions``: https://github.com/groq/groq-python (2026-12-27).
-GROQ = Dialect("groq", reasoning_field="reasoning", ignores=frozenset({"dimensions"}))
-# Los campos que lee, en https://github.com/ollama/ollama/blob/main/openai/openai.go (2026-12-27).
+# Su SDK no conoce ``dimensions``: https://github.com/groq/groq-python (2026-12-27). Un esquema no
+# va con streaming ni herramientas: https://console.groq.com/docs/structured-outputs (2026-12-28).
+GROQ = Dialect(
+    "groq",
+    reasoning_field="reasoning",
+    ignores=frozenset({"dimensions"}),
+    schema_combines=False,
+)
+# Los campos que lee, en https://github.com/ollama/ollama/blob/main/openai/openai.go (2026-12-28).
+# Del formato, solo el esquema; ``strict`` sobra, porque siempre lo impone:
+# https://github.com/ollama/ollama/blob/main/docs/capabilities/structured-outputs.mdx (2026-12-28).
 OLLAMA = Dialect(
     "ollama",
     reasoning_field="reasoning",
-    ignores=frozenset({"tool_choice", "parallel_tool_calls", "strict", "image_url", "detail"}),
+    ignores=frozenset(
+        {
+            *("tool_choice", "parallel_tool_calls", "strict", "image_url", "detail"),
+            "response_format.description",
+        }
+    ),
 )
 # ``max_tokens`` es lo que documentan LM Studio, Mistral y DeepSeek (2026-12-27), y base64 no es
 # seguro que lo entiendan.
