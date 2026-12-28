@@ -74,9 +74,8 @@ def test_the_manual_lists_the_fields_of_the_code() -> None:
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.relative_to(ROOT).as_posix())
 def test_every_task_is_in_the_roadmap(page: Path) -> None:
+    """El roadmap es la única lista, y solo tiene lo que falta."""
     roadmap = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
     known = set(re.findall(r"^\| (T\d+-\d{2}) ", roadmap, re.MULTILINE))
-    for done in re.findall(r"^\*\*Hecho:\*\* (.+)$", roadmap, re.MULTILINE):
-        known |= set(TASK.findall(done))
 
     assert set(TASK.findall(prose(page))) <= known

@@ -1,4 +1,4 @@
-"""T1-04: la única salida de red (docs/seguridad.md, A-02, A-04 y A-17).
+"""T1-04: la única salida de red (SECURITY.md, A-02, A-04 y A-17).
 
 Los servidores son simulados y locales, con TLS de verdad. Los nombres se resuelven con una tabla:
 ninguna prueba sale de este equipo.

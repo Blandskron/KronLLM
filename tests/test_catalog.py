@@ -1,4 +1,4 @@
-"""T1-05: proveedores, credenciales y alias (docs/seguridad.md, A-01, A-02, A-04 y A-07).
+"""T1-05: proveedores, credenciales y alias (SECURITY.md, A-01, A-02, A-04 y A-07).
 
 Los proveedores son simulados y locales: ninguna prueba sale de este equipo.
 """

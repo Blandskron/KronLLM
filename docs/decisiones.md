@@ -1,16 +1,6 @@
 # Decisiones de arquitectura
 
-Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar: hazlo aquí, con el motivo. **Revisar si** dice qué hecho obligaría a reabrirla. Al final, los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan.
-
-## Pendientes del propietario
-
-| ID | Decisión | Hace falta para |
-|---|---|---|
-| P-01 | Confirmar Apache-2.0 ([ADR-18](#adr-18)) | Aceptar contribuciones |
-| P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E2. Mientras, la marca `blandskron` |
-| P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub, hoy desactivados. `develop` ya existe | Cerrar T0-03 |
-| P-04 | Cuentas de prueba con tope de gasto en los proveedores | Cerrar T0-06 con respuestas grabadas; pruebas reales de E1 y E2 |
-| P-05 | Descripción del [repositorio de Docker Hub](https://hub.docker.com/r/blandskron/kronllm), que pide tu cuenta. La `0.0.0`, sin funciones, se publicó con tu autorización el 2026-12-23, desde `main` y a mano: con SBOM, sin firma | Publicar la 0.1 |
+Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar: hazlo aquí, con el motivo. **Revisar si** dice qué hecho obligaría a reabrirla. Lo que falta decidir está en el [roadmap](../ROADMAP.md#pendientes-del-propietario). Al final, los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan. Las decisiones 20 a 23, para después de la 1.0, están en la historia de Git.
 
 ## ADR-01
 
@@ -196,15 +186,6 @@ Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar
 - **TOML** porque lo lee la biblioteca estándar de Python; YAML añadiría una dependencia.
 - **Coste:** hay dos formas de cambiar lo mismo. Usan los mismos servicios, y la consola enseñará qué viene del archivo.
 - **Decidido** el 2026-12-26. Antes, la 0.1 exigía la consola.
-
-## Para después de la 1.0
-
-Acordado, sin detallar. Las decisiones 20 a 23 estaban aquí; su texto completo está en la historia de Git.
-
-- **MCP y A2A,** opcionales y separados. KronLLM no ejecuta herramientas ni coordina agentes.
-- **Mínimos de la organización:** un proyecto, un alias o una clave solo los endurecen. Un guardrail que falla o tarda, bloquea.
-- **Citas:** KronLLM puede comprobar que existen; no busca documentos ni corrige la respuesta en silencio.
-- **Caché del proveedor:** KronLLM no reordena el prompt para aprovecharla. El orden cambia lo que el modelo responde.
 
 ## Hechos de los proveedores
 

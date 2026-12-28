@@ -4,24 +4,12 @@
 
 **Hoy** no se puede: el servidor funciona, pero no hay una orden para registrar un proveedor. **Siguiente:** T1-14.
 
-## Qué falta para llegar
-
-Revisión del 2026-12-26, con el código de KronLLM, KronDocs, KronFlow y KronLearn delante.
-
-| Falta | Por qué importa | Dónde |
-|---|---|---|
-| **Instalar sin pantalla.** El servidor funciona, pero proveedores y alias solo se crean desde Python | Sin una orden, nadie puede ponerlo en marcha | T1-14 |
-| **JSON.** `response_format` se rechaza | KronLearn lo envía; muchas aplicaciones también | T1-13 |
-| **Un manual que se ejecute solo** en cada cambio | Una guía sin probar deja al agente a medias | T1-15, T1-16 |
-| **Saber si un destino es local o externo** | KronLearn y KronFlow no envían datos fuera sin consentimiento | T2-01 |
-
-Lo ya hecho se conserva: sirve entero para la 0.1.
+Aquí está **solo lo que falta**, y no hay otra lista. Lo terminado sale de aquí y queda en el [registro de cambios](CHANGELOG.md).
 
 ## Etapas
 
 | Etapa | Al terminar se puede… | Versión |
 |---|---|---|
-| [E0](#e0-cimientos) | Confiar en la base | 0.0 |
 | [E1](#e1-un-agente-lo-integra) | Pedir a un agente que lo integre, y que funcione | **0.1** |
 | [E2](#e2-los-proyectos-kron-lo-usan) | Usarlo en KronLearn, KronDocs y KronFlow, con más proveedores y consola | 0.2 |
 | [E3](#e3-aguanta-fallos) | Seguir respondiendo cuando un proveedor cae | 0.3 |
@@ -30,14 +18,14 @@ Lo ya hecho se conserva: sirve entero para la 0.1.
 | [E6](#e6-contrato-estable) | Depender de él | **1.0** |
 | [Después](#después-de-la-10) | Lo que pidan los usuarios | 1.x |
 
-El orden es fijo hasta la 1.0. Sin fechas: no hay velocidad medida. El **tamaño** (S, M, L) compara tareas; no son horas. El número de una tarea es su nombre, no su turno: el turno es el de la tabla.
+Cerrado: los cimientos y el servidor. El orden es fijo hasta la 1.0. Sin fechas: no hay velocidad medida. El **tamaño** (S, M, L) compara tareas; no son horas. El número de una tarea es su nombre, no su turno: el turno es el de la tabla.
 
 ## Quality gates
 
 Los cumple toda etapa antes de cerrarse. Un fallo se arregla o se escribe como límite.
 
 1. **Código y pruebas** en verde, en SQLite y PostgreSQL, y una prueba por cada criterio de aceptación.
-2. **Seguridad:** toda ruta clasificada, prueba de fuga de secretos, y las [amenazas](docs/seguridad.md#amenazas-y-controles) de la etapa con la suya.
+2. **Seguridad:** toda ruta clasificada, prueba de fuga de secretos, y las [amenazas](SECURITY.md#amenazas-y-controles) de la etapa con la suya.
 3. **Contrato:** los SDK oficiales de OpenAI, en Python y JavaScript, contra la imagen.
 4. **Imagen** en `amd64` y `arm64`, con SBOM y sin vulnerabilidades críticas sin excepción fechada.
 5. **Datos:** migra desde la versión anterior; copia y restauración probadas.
@@ -45,16 +33,6 @@ Los cumple toda etapa antes de cerrarse. Un fallo se arregla o se escribe como l
 7. **Pantallas,** si las hay: teclado, contraste y axe, en claro y oscuro, móvil y escritorio.
 
 Las pruebas usan proveedores **simulados**. Las llamadas reales van aparte, con cuentas con tope de gasto. Publicar exige autorización del propietario.
-
-## E0. Cimientos
-
-**Hecho:** T0-01 herramientas, T0-02 [reglas entre módulos](tests/test_architecture.py), T0-04 [imagen](tests/test_image.py) y T0-07 [proveedor simulado](tests/upstream.py). Lo que queda no frena E1.
-
-| ID | Queda | Tamaño |
-|---|---|---|
-| T0-03 | Proteger `develop` y `main` ([P-03](docs/decisiones.md#pendientes-del-propietario)). La CI ya funciona | S |
-| T0-05 | Medir el plano de datos en un equipo sin otra carga, con el [programa](tests/bench_data_plane.py) ya escrito. E1 sigue con FastAPI y `httpcore2`, que hay que añadir al programa: hoy mide `httpx`; el resultado confirma o cambia [ADR-02](docs/decisiones.md#adr-02), antes de la 1.0 | S |
-| T0-06 | Repetir las pruebas del [modelo canónico](docs/arquitectura.md#modelo-canónico) con respuestas grabadas de proveedores reales (P-04) | M |
 
 ## E1. Un agente lo integra
 
@@ -68,14 +46,12 @@ docker compose exec -T kronllm kronllm apply           # lee kronllm.toml: prove
 docker compose exec -T kronllm kronllm keys create app # escribe la clave, y solo la clave
 ```
 
-**Hecho:** T1-01 [configuración y cifrado](tests/test_core.py), T1-02 [organización por defecto](tests/test_tenancy.py), T1-03 [propietario](tests/test_installation.py) y [sesión](tests/test_access.py), T1-04 [salida de red protegida](tests/test_net.py), T1-05 [proveedores, credenciales y alias](tests/test_catalog.py), T1-06 [envío a OpenAI, Groq, Ollama y compatibles](tests/test_sending.py), y T1-08 [`kronllm serve`](tests/test_server.py), las cuatro con proveedores simulados, y T1-07 [claves de API](tests/test_keys.py).
-
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T1-13 | JSON | — | `response_format` con `json_object` y `json_schema` llega al proveedor; si el modelo no lo admite, 400 que lo dice | S |
+| T1-14 | Instalar sin pantalla | — | `kronllm apply` crea o actualiza lo que diga `kronllm.toml`; repetirlo no cambia nada; el archivo señala dónde está la credencial, nunca la contiene; `kronllm doctor --json` dice qué falla y cómo arreglarlo ([ADR-24](docs/decisiones.md#adr-24)) | M |
+| T1-13 | JSON | — | `response_format` con `json_object` y `json_schema` llega al proveedor; si el modelo no lo admite, 400 que lo dice. KronLearn lo envía | S |
 | T1-12 | Registros y salud | — | JSON sin secretos ni contenido, probado sembrando uno; `live` y `ready`; `X-Request-Id` propio; cambios administrativos auditados | M |
 | T1-09 | Consumo | — | Tokens, latencia y resultado por petición, sin contenido; se consulta con una orden | S |
-| T1-14 | Instalar sin pantalla | — | `kronllm apply` crea o actualiza lo que diga `kronllm.toml`; repetirlo no cambia nada; el archivo señala dónde está la credencial, nunca la contiene; `kronllm doctor --json` dice qué falla y cómo arreglarlo ([ADR-24](docs/decisiones.md#adr-24)) | M |
 | T1-11 | Compose y copia | T1-14 | Un servicio y un volumen; arranca a la primera en Windows, macOS y Linux, con Ollama en el equipo o una clave de proveedor; copia y restauración con la clave maestra | M |
 | T1-15 | Manual ejecutable | T1-11, T1-13 | La CI ejecuta cada orden de [integrar](docs/integrar.md); ejemplos en Python y JavaScript; `kronllm guide` lo escribe sin clonar el repositorio; cada error trae un código que el manual explica | M |
 | T1-16 | Prueba con agentes | T1-15 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
@@ -96,6 +72,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 | T2-05 | Conexión desde KronRAG | — | Chat y embeddings, con `dimensions` y `encoding_format` | S |
 | T2-06 | Anthropic | — | La [traducción](providers/messages.py) existente envía y recibe; razonamiento intacto; tokens de caché contados | M |
 | T2-07 | Gemini | — | Igual con la [suya](providers/gemini.py); se decide entre `generateContent` e Interactions | M |
+| T0-06 | Respuestas reales | — | Las pruebas del [modelo canónico](docs/arquitectura.md#modelo-canónico) se repiten con respuestas grabadas de proveedores reales (P-04) | M |
 | T2-08 | Azure OpenAI, Mistral, DeepSeek, Hugging Face, vLLM y LM Studio | — | Un archivo de datos por proveedor y su prueba, sin tocar el núcleo | M |
 | T2-09 | Capacidades | T2-06 | Se sabe qué admite cada modelo y de dónde sale el dato; [lo no admitido](docs/arquitectura.md#parámetros-no-admitidos) se rechaza o se avisa; lo que no cabe en el contexto no se envía | M |
 | T2-10 | Consola mínima | — | Proveedores, alias, claves y consumo; la primera respuesta sin terminal; claro y oscuro | L |
@@ -147,6 +124,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Terminada cuando | Tamaño |
 |---|---|---|---|
+| T0-05 | Medir el plano de datos | Medido en un equipo sin otra carga, con el [programa](tests/bench_data_plane.py) ya escrito, al que hay que añadir `httpcore2`; confirma o cambia [ADR-02](docs/decisiones.md#adr-02) | S |
 | T6-01 | Contrato 1.0 | Lo que no cambia, por escrito y con prueba | S |
 | T6-02 | Segunda prueba con agentes | La de T1-16, con más lenguajes y con agentes de varios fabricantes | M |
 | T6-03 | Revisión de seguridad | Cada amenaza con su evidencia; lo pendiente, publicado | M |
@@ -167,7 +145,26 @@ Primero los guardrails, por decisión del propietario; el resto, cuando alguien 
 | **Identidad** | Tokens de persona y de servicio de KronIAM; gestores de secretos externos |
 | **Agentes** | Servidor MCP de solo lectura: modelos, consumo y estado |
 
+Ya acordado:
+
+- **MCP y A2A,** opcionales y separados.
+- **Un guardrail que falla o tarda, bloquea.** Los mínimos de la organización solo se endurecen.
+- **Citas:** se comprueba que existen; no se buscan documentos ni se corrige la respuesta en silencio.
+- **Caché del proveedor:** no se reordena el prompt para aprovecharla. El orden cambia lo que el modelo responde.
+
 **Fuera:** ejecutar herramientas, agentes, RAG, entrenar o alojar modelos y lógica de negocio.
+
+## Pendientes del propietario
+
+Nadie más puede resolverlos.
+
+| ID | Decisión | Hace falta para |
+|---|---|---|
+| P-01 | Confirmar Apache-2.0 ([ADR-18](docs/decisiones.md#adr-18)) | Aceptar contribuciones y publicar la 0.1 |
+| P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E2. Mientras, la marca `blandskron` |
+| P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub | Publicar la 0.1 |
+| P-04 | Cuentas de prueba con tope de gasto en los proveedores | T0-06 y las pruebas reales de E1 y E2 |
+| P-05 | Descripción del [repositorio de Docker Hub](https://hub.docker.com/r/blandskron/kronllm), que pide tu cuenta | Publicar la 0.1 |
 
 ## Riesgos
 

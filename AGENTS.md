@@ -1,21 +1,39 @@
-# Reglas para agentes y colaboradores
+# Cómo se cambia KronLLM
 
-> Esto es para **cambiar** KronLLM. Si te han pedido **usarlo desde otro proyecto**, sigue [docs/integrar.md](docs/integrar.md).
+> Para agentes y personas. Si te han pedido **usarlo desde otro proyecto**, sigue [docs/integrar.md](docs/integrar.md).
 
 **Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión, salida de red protegida, proveedores con su credencial y sus alias, claves de API, envío de chat y embeddings a lo compatible con OpenAI y servidor, con `kronllm serve`. **No hay orden** para registrar proveedores, ni pantallas. **Siguiente:** T1-14.
 
-**Dónde mirar:** qué falta, en el [roadmap](ROADMAP.md); cómo encaja, en la [arquitectura](docs/arquitectura.md); por qué, en las [decisiones](docs/decisiones.md).
+**Dónde mirar:** qué falta, en el [roadmap](ROADMAP.md); cómo encaja, en la [arquitectura](docs/arquitectura.md); por qué, en las [decisiones](docs/decisiones.md); qué se protege, en [seguridad](SECURITY.md). **Un fallo de seguridad no va en una incidencia ni en un pull request.**
 
 ## Trabajo
 
 1. Una tarea del [roadmap](ROADMAP.md) por vez, con sus dependencias hechas. Termina cuando cumple sus criterios y los [quality gates](ROADMAP.md#quality-gates), no cuando compila.
 2. Para apartarte de una decisión, cámbiala en [decisiones](docs/decisiones.md) con el motivo, en el mismo cambio.
 3. No llames implementado, validado o seguro a algo sin código o prueba enlazados. Un proveedor simulado no es una integración real: dilo.
-4. Ramas y commits, según [CONTRIBUTING](CONTRIBUTING.md). Nadie sube directamente a `main` ni a `develop`.
+4. Ramas y commits, como dice [más abajo](#ramas-y-pull-requests). Nadie sube directamente a `main` ni a `develop`.
 5. No publiques imágenes ni versiones, ni cambies otros repositorios, sin autorización del propietario.
 6. Comprueba en la documentación oficial cada dato de un proveedor (parámetros, precios, límites) y anota su fecha. No lo escribas de memoria.
-7. No añadas un documento si cabe en uno existente. Al terminar una tarea, pásala a «Hecho» en el roadmap con su prueba, y actualiza su documento y `CHANGELOG.md` si algo se nota.
+7. No añadas un documento si cabe en uno existente. Al terminar una tarea, quítala del roadmap, apúntala en `CHANGELOG.md` y actualiza su documento.
 8. Lo que cambie para quien integra se cambia también en [docs/integrar.md](docs/integrar.md), que solo dice lo que funciona hoy.
+
+## Ramas y pull requests
+
+Estándar Git Flow de Blandskron, BLK-ENG-001 v1.0, igual que KronIAM.
+
+| Rama | Qué es | Qué recibe |
+|---|---|---|
+| `main` | Lo entregable | Un PR desde `develop`, o desde `hotfix/` si es urgente. Merge |
+| `develop` | Donde se integra el trabajo | Un PR desde una rama de tarea. Squash |
+| De tarea | Un cambio pequeño, que se integra en el día | Tus commits. Se borra al integrarla |
+
+- **Nombre:** `tipo/id-descripcion`, en minúsculas ASCII, como `feature/t1-14-apply`. Tipos: `feature`, `fix`, `hotfix`, `docs`, `refactor`, `test`, `chore`, `ci`, `perf`, `security` y `spike`.
+- **Commits y título del PR:** [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/), como `feat(routing): respetar retry-after`. Lo incompatible lleva `!`.
+- **El PR** enlaza la tarea o la incidencia, dice qué queda fuera y cuenta qué se ha ejecutado de verdad y qué no.
+- **Deshacer:** `git revert` en una rama nueva. Nunca `reset` ni `push --force` en `main` o `develop`.
+- **Un solo mantenedor:** nadie independiente aprueba los cambios, y no se finge esa revisión. Las ramas aún no están protegidas ([P-03](ROADMAP.md#pendientes-del-propietario)).
+- **Versiones** `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una menor puede romper el contrato y el `CHANGELOG` lo dirá.
+- Lo que aportes se publica con la licencia [Apache-2.0](LICENSE) del proyecto.
 
 ## Reglas que no se rompen
 
@@ -68,6 +86,7 @@ KRONLLM_TEST_IMAGE=kronllm:<versión> uv run pytest tests/test_image.py
 uv run python deploy/check_image.py kronllm:<versión>
 ```
 
+- **Un proveedor nuevo** compatible con OpenAI es un perfil con sus diferencias y su prueba; si no lo es, un [adaptador](docs/arquitectura.md#proveedores). Con enlaces a su documentación oficial con fecha y respuestas grabadas sin datos de tu cuenta.
 - **Un módulo nuevo** se añade en `pyproject.toml` y en `.dockerignore`; sus reglas ya están en [tests/architecture.py](tests/architecture.py) y en la tabla de la [arquitectura](docs/arquitectura.md#módulos), que deben coincidir. **Un paquete externo**, en `EXTERNAL`, solo para el módulo que lo usa.
 - **Una tabla nueva** hereda de `OrganizationOwned` o se justifica en `PLATFORM` ([pruebas](tests/test_tenancy.py)). Su migración: `python -m django makemigrations`, con `DJANGO_SETTINGS_MODULE=kronllm_test_settings` y `tests` en `PYTHONPATH`.
 - **El proveedor simulado** es la *fixture* `upstream` ([tests/upstream.py](tests/upstream.py)): respuestas, herramientas, embeddings, streaming, 429, 5xx, cortes, lentitud y respuestas sin fin. El servidor real, en un puerto local, es `serve` ([tests/serving.py](tests/serving.py)).

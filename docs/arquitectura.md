@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api) el [envío](#proveedores) a los compatibles con OpenAI y el [servidor](#una-petición). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI y el [servidor](#una-petición). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `core`, con la configuración, el cifrado y la salida de red, `tenancy`, con la organización y el proyecto, `access`, con la cuenta local, la sesión y las claves de API, `catalog`, con el proveedor, su credencial y el alias, `installation`, con el primer propietario y la rotación de la clave maestra, y `protocol`, `providers` y `gateway`, con la traducción, el envío de una llamada a un destino y el servidor.
+`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `audit`, `routing`, `usage`, `console` ni `api`.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -139,6 +139,7 @@ Un compatible que no tenga `/models` da `address` aunque funcione.
 ### Claves de API
 
 Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../tests/test_keys.py)).
+
 | Orden | Hace |
 |---|---|
 | `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--days`, caduca |

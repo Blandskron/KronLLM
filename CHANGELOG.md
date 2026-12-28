@@ -5,8 +5,6 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 ## Sin publicar
 
 - [Manual de integración](docs/integrar.md) para agentes y personas. Hoy sirve para dejar un proyecto preparado.
-- Roadmap nuevo: la 0.1 se instala y se integra sin pantalla, y los pilotos en KronLearn, KronDocs y KronFlow pasan a la 0.2. La consola, también.
-- Documentación reducida: se retiran la investigación de plataformas y el detalle de lo posterior a la 1.0. Quedan en la historia de Git.
 - `kronllm serve`: `/v1/models`, chat y embeddings como la API de OpenAI, con streaming, límites de tamaño y de tiempo, y errores con código propio. Falta la orden para registrar proveedores, y la imagen publicada todavía no lo trae.
 - Configuración por entorno, clave maestra y cifrado de lo guardado.
 - Salida de red protegida y `KRONLLM_PRIVATE_PROVIDERS`, para autorizar modelos en la red propia.
@@ -20,7 +18,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## 0.0.0 - 2026-12-23
 
-Imagen de muestra en Docker Hub, `amd64` y `arm64`: solo responde a `--version` y `--help`.
+Imagen de muestra en Docker Hub, `amd64` y `arm64`, publicada a mano, con SBOM y sin firma: solo responde a `--version` y `--help`.
 
 - Investigación de plataformas, arquitectura, decisiones, modelo de amenazas y roadmap.
 - Herramientas de desarrollo, reglas entre módulos, CI e imagen de prueba. Ninguna función todavía.
