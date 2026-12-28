@@ -733,15 +733,18 @@ type Journal = Callable[[], list[dict[str, Any]]]
 
 
 @pytest.fixture
-def journal(caplog: pytest.LogCaptureFixture) -> Journal:
+def journal(caplog: pytest.LogCaptureFixture) -> Iterator[Journal]:
     """Lo que ``kronllm serve`` escribiría, con cualquier biblioteca hablando de más."""
+    # Ese destino es el mismo para todas las pruebas: hay que dejarlo como estaba.
+    before = caplog.handler.formatter
     caplog.handler.setFormatter(JsonFormatter())
     caplog.set_level(logging.DEBUG)
 
     def lines() -> list[dict[str, Any]]:
         return [json.loads(line) for line in caplog.text.splitlines()]
 
-    return lines
+    yield lines
+    caplog.handler.setFormatter(before)
 
 
 def requests(journal: Journal, expected: int) -> list[dict[str, Any]]:
