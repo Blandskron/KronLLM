@@ -1,4 +1,4 @@
-"""T1-08: el servidor (SECURITY.md, A-02, A-03, A-05, A-06, A-08, A-09 y A-17).
+"""T1-08 y T1-12: el servidor (SECURITY.md, A-02, A-03, A-05, A-06, A-08, A-09 y A-17).
 
 El servidor es el de verdad, en un puerto local. **El proveedor es simulado.**
 """
@@ -7,13 +7,14 @@ import base64
 import json
 import logging
 import os
+import re
 import socket
 import struct
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -45,11 +46,14 @@ from catalog.live import Reader
 from catalog.models import Credential
 from catalog.services import save_alias, save_provider
 from config import cli
+from core.logs import JsonFormatter
 from core.secret import Secret
 from core.settings import load
 from gateway import chat_completions, snapshot
 from gateway.app import Limits, create_app
 from gateway.errors import UPSTREAM
+from installation import health
+from installation.health import failing
 from installation.services import rotate_master_key
 from protocol.failure import Kind
 from tenancy.models import Organization
@@ -67,13 +71,16 @@ ROUTES = [
     ("POST", "/v1/chat/completions"),
     ("POST", "/v1/embeddings"),
 ]
+# Sin clave. Añadir una exige decidir aquí que puede verla cualquiera.
+OPEN = [("GET", "/health/live"), ("GET", "/health/ready")]
 
 
 def test_every_route_needs_a_key(serve: Serve, upstream: Upstream) -> None:
     client = serve()
-    app = create_app()
+    app = create_app(failing)
     declared = {(m, r.path) for r in app.routes for m in getattr(r, "methods", ())}  # type: ignore[attr-defined]
-    assert declared == {(m, path.replace("asistente", "{alias}")) for m, path in ROUTES}
+    known = {(m, path.replace("asistente", "{alias}")) for m, path in ROUTES}
+    assert declared == known | set(OPEN)
 
     other = client.key[:-1] + ("a" if client.key[-1] != "a" else "b")
     for method, path in ROUTES:
@@ -666,6 +673,166 @@ def test_without_database_it_keeps_answering(
     down.clear()
 
 
+# --- Sondas
+
+
+def test_live_looks_at_nothing(serve: Serve, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(health, "is_migrated", lambda: pytest.fail("mira la base"))
+    answer = serve().send("GET", "/health/live", Authorization="")
+    assert (answer.status, answer.json()) == (200, {"ok": True})
+    assert answer.headers["cache-control"] == "no-store"
+
+
+def test_ready_says_what_fails_and_the_rest_keeps_working(
+    serve: Serve, upstream: Upstream, settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tenancy.live, "REFRESH", 0)
+    upstream.always(chat())
+    client = serve()
+
+    def ready() -> tuple[int, Any]:
+        answer = client.send("GET", "/health/ready", Authorization="")
+        return answer.status, answer.json()
+
+    assert ready() == (200, {"ok": True, "failing": []})
+    # Que falle un proveedor no es cosa de esta instancia: reiniciarla no lo arregla.
+    upstream.always(error(500))
+    assert client.ask().status == 502
+    assert ready()[0] == 200
+    upstream.always(chat())
+
+    def down() -> bool:
+        raise OperationalError("servidor y usuario")
+
+    monkeypatch.setattr(health, "is_migrated", down)
+    assert ready() == (503, {"ok": False, "failing": ["database"]})
+    monkeypatch.setattr(health, "is_migrated", lambda: False)
+    settings.KRONLLM.master_key_file.unlink()
+    assert ready() == (503, {"ok": False, "failing": ["migrations", "master_key"]})
+    assert client.ask().status == 200
+
+
+def test_many_probes_are_one_reading(serve: Serve, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No lleva clave: preguntar sin parar no debe cargar la base."""
+    looked = []
+
+    def look() -> bool:
+        looked.append(1)
+        return True
+
+    monkeypatch.setattr(health, "is_migrated", look)
+    client = serve()
+    for _ in range(10):
+        assert client.send("GET", "/health/ready").status == 200
+    assert len(looked) <= 2
+
+
+# --- Registro
+
+type Journal = Callable[[], list[dict[str, Any]]]
+
+
+@pytest.fixture
+def journal(caplog: pytest.LogCaptureFixture) -> Iterator[Journal]:
+    """Lo que ``kronllm serve`` escribiría, con cualquier biblioteca hablando de más."""
+    # Ese destino es el mismo para todas las pruebas: hay que dejarlo como estaba.
+    before = caplog.handler.formatter
+    caplog.handler.setFormatter(JsonFormatter())
+    caplog.set_level(logging.DEBUG)
+
+    def lines() -> list[dict[str, Any]]:
+        return [json.loads(line) for line in caplog.text.splitlines()]
+
+    yield lines
+    caplog.handler.setFormatter(before)
+
+
+def requests(journal: Journal, expected: int) -> list[dict[str, Any]]:
+    """La línea se escribe al acabar, justo después de que el cliente tenga su respuesta."""
+    deadline = time.monotonic() + 5
+    while True:
+        found = [line for line in journal() if line["logger"] == "kronllm.request"]
+        if len(found) >= expected or time.monotonic() > deadline:
+            assert len(found) == expected
+            return found
+        time.sleep(0.01)
+
+
+def test_every_answer_has_its_own_identifier(serve: Serve, upstream: Upstream) -> None:
+    upstream.reply(chat(), chat_stream(), error(500))
+    client = serve()
+    theirs = {"X_Request_Id": "elegido-por-otro"}
+    answers = [client.send("POST", "/v1/chat/completions", question(), **theirs)]
+    answers += [client.ask(stream=True), client.ask(), client.ask("otro")]
+    paths = ("/health/live", "/health/ready", "/v1/models", "/nada", "/v1/embeddings")
+    answers += [client.send("GET", path, **theirs) for path in paths]
+    answers.append(client.send("GET", "/v1/models", Authorization=""))
+
+    identifiers = [answer.headers["x-request-id"] for answer in answers]
+    assert all(re.fullmatch(r"[0-9a-f]{32}", identifier) for identifier in identifiers)
+    assert len(set(identifiers)) == len(answers)
+
+
+def test_a_correlation_is_returned_only_if_it_looks_like_one(
+    serve: Serve, journal: Journal
+) -> None:
+    client = serve()
+    good = ["3f2b8c1e-7a4d-4e0b-9c55-0a1b2c3d4e5f", "4bf92f3577b34da6a3ce929d0e0e4736"]
+    bad = [client.key, "pregunta-privada", "a" * 37, "a" * 15, "", "\u00e9" * 16]
+    returned = [
+        client.send("GET", "/v1/models", X_Correlation_Id=given).headers.get("x-correlation-id")
+        for given in (*good, *bad)
+    ]
+    assert returned == [*good, *[None] * len(bad)]
+    written = [line.get("correlation_id") for line in requests(journal, len(returned))]
+    assert written == returned
+
+
+def test_a_request_leaves_one_line(serve: Serve, upstream: Upstream, journal: Journal) -> None:
+    upstream.reply(chat(), chat_stream(), cut_stream("Media"), error(429))
+    client = serve()
+    answers = [client.ask(), client.ask(stream=True), client.ask(stream=True), client.ask("local")]
+    answers += [client.ask("otro"), client.send("GET", "/v1/models/local")]
+    answers += [client.send("GET", "/v1/models", Authorization=""), client.send("GET", "/x")]
+    answers.append(client.send("GET", "/v1/embeddings"))
+    # Las sondas que van bien no se anotan.
+    assert client.send("GET", "/health/ready").status == 200
+
+    lines = requests(journal, len(answers))
+    chat_path, key = "/v1/chat/completions", client.key.rpartition("_")[0]
+    names = ("method", "route", "status", "code", "key", "alias", "stream")
+    assert [tuple(line.get(name) for name in names) for line in lines] == [
+        ("POST", chat_path, 200, None, key, "asistente", False),
+        ("POST", chat_path, 200, None, key, "asistente", True),
+        ("POST", chat_path, 200, "provider_interrupted", key, "asistente", True),
+        ("POST", chat_path, 429, "provider_rate_limited", key, "local", False),
+        ("POST", chat_path, 404, "model_not_found", key, None, False),
+        ("GET", "/v1/models/{alias}", 200, None, key, "local", None),
+        ("GET", "/v1/models", 401, "invalid_api_key", None, None, None),
+        ("GET", None, 404, "not_found", None, None, None),
+        ("GET", "/v1/embeddings", 405, "method_not_allowed", None, None, None),
+    ]
+    assert [line["request_id"] for line in lines] == [a.headers["x-request-id"] for a in answers]
+    assert all(line["duration_ms"] > 0 for line in lines)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_who_leaves_is_written_down(
+    serve: Serve, upstream: Upstream, journal: Journal, streaming: bool
+) -> None:
+    upstream.reply(slow(endless_stream(10), pause=0.02))
+    connection = serve().open("POST", "/v1/chat/completions", question(stream=streaming))
+    if streaming:
+        connection.getresponse().readline()
+    else:
+        while not upstream.requests:
+            time.sleep(0.01)
+    connection.close()
+    (line,) = requests(journal, 1)
+    # Si ya había empezado a responder, ese es el código que se envió.
+    assert (line["status"], line["code"]) == (200 if streaming else 499, "client_closed")
+
+
 # --- Lo que no sale
 
 
@@ -676,9 +843,9 @@ def test_no_secret_nor_content_is_written_down(
     caplog: pytest.LogCaptureFixture,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    journal: Journal,
     broken: bool,
 ) -> None:
-    caplog.set_level(logging.DEBUG)
 
     def fail(*_: object) -> None:
         raise RuntimeError(PROMPT)
@@ -693,6 +860,18 @@ def test_no_secret_nor_content_is_written_down(
     answers = [client.ask(), *(client.ask(stream=True) for _ in range(2)), client.ask()]
     client.send("POST", f"/v1/chat/completions?key={client.key}", b'{"' + PROMPT.encode())
     client.send("POST", "/v1/chat/completions", question() | {PROMPT: 1})
+    # En cada sitio que quien llama puede escribir y el registro podría copiar.
+    client.send("GET", f"/v1/models/{client.key}")
+    client.send("GET", f"/{client.key}/{PROMPT}")
+    client.send(client.key.replace("_", "-"), "/v1/models")
+    client.ask(client.key)
+    client.ask(PROMPT)
+    for name in ("X_Request_Id", "X_Correlation_Id", "User_Agent", "Referer", "Cookie", PROMPT):
+        client.send("GET", "/v1/models", **{name: client.key})
+    with socket.create_connection(("127.0.0.1", client.port)) as raw:
+        raw.sendall(f"{PROMPT} {client.key}\r\n\r\n".encode())
+        assert b" 400 " in raw.recv(1000)
+    requests(journal, len(answers) + 13)
 
     written = caplog.text + "".join(capfd.readouterr())
     for secret in (client.key, client.key.split("_")[2], CREDENTIAL, PROMPT, ANSWER):
@@ -702,6 +881,10 @@ def test_no_secret_nor_content_is_written_down(
         codes = [answer.error["code"] for answer in answers]
         assert codes == ["internal_error"] * 3 + ["provider_rejected"]
         assert answers[0].headers["x-should-retry"] == "false"
+        internal = [line for line in journal() if line["level"] == "ERROR"]
+        assert [line["request_id"] for line in internal] == [
+            answer.headers["x-request-id"] for answer in answers[:3]
+        ]
     assert not any(CREDENTIAL in str(answer.body) for answer in answers)
 
 
@@ -765,6 +948,7 @@ def test_from_an_empty_folder_to_an_answer(tmp_path: Path, upstream: Upstream) -
 
     server = subprocess.Popen(
         kronllm("serve", "--port", str(port)),
+        stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         encoding="utf-8",
         **options,
@@ -787,9 +971,47 @@ def test_from_an_empty_folder_to_an_answer(tmp_path: Path, upstream: Upstream) -
         assert upstream.requests[-1].json()["model"] == "modelo-real"
     finally:
         server.terminate()
-        _, rest = server.communicate(timeout=20)
+        output, rest = server.communicate(timeout=20)
     assert rest == ""
-    assert CREDENTIAL not in "".join(written)
+    lines = [json.loads(line) for line in output.splitlines()]
+    assert [(line["message"], line["status"], line["key"]) for line in lines] == [
+        ("petición", 200, key.rpartition("_")[0])
+    ] * 2
+    assert lines[1]["alias"] == "asistente"
+    events = [json.loads(line) for line in run("audit").stdout.splitlines()]
+    assert [(event["actor"], event["action"]) for event in events] == [
+        ("terminal", action)
+        for action in (
+            *("master_key.create", "provider.create", "credential.set", "alias.create"),
+            "api_key.create",
+        )
+    ]
+    # La clave solo la escribe la orden que la crea.
+    [created] = [text for text in written if key in text]
+    assert created.startswith(key)
+    for secret in (CREDENTIAL, PROMPT):
+        assert secret not in "".join([*written, output])
+    assert key not in output
+
+
+def test_a_busy_port_is_said(tmp_path: Path) -> None:
+    environment = {k: v for k, v in os.environ.items() if k[:8] != "KRONLLM_"}
+    environment |= {"KRONLLM_DATA_DIR": str(tmp_path), "PYTHONUTF8": "1"}
+    environment["DJANGO_SETTINGS_MODULE"] = "config.settings"
+    options: dict[str, Any] = {"env": environment, "cwd": Path(__file__).parent.parent}
+    subprocess.run(kronllm("migrate"), check=True, capture_output=True, **options)
+    with socket.create_server(("127.0.0.1", 0)) as busy:
+        port = str(busy.getsockname()[1])
+        done = subprocess.run(
+            kronllm("serve", "--port", port),
+            capture_output=True,
+            encoding="utf-8",
+            timeout=60,
+            **options,
+        )
+    assert done.returncode != 0
+    (line,) = [json.loads(line) for line in done.stdout.splitlines()]
+    assert (line["level"], port in line["message"]) == ("ERROR", True)
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "x", "-1"])

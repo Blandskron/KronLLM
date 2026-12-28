@@ -7,11 +7,13 @@ from ipaddress import IPv6Address, IPv6Network, ip_address
 from django.contrib import auth
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.sessions.models import Session
+from django.db import transaction
 from django.http import HttpRequest
 from django.utils import timezone
 
 from access.limits import Limit, reset, spend
 from access.models import User, normal_email
+from audit.services import record
 
 # Por cuenta, aunque cambie de dirección; y por dirección, aunque cambie de cuenta.
 ACCOUNT = Limit("login.account", 10, timedelta(minutes=15))
@@ -93,7 +95,9 @@ def recover_owner(email: str, password: str) -> User:
     validate_password(password, user)
     user.set_password(password)
     user.is_active = True
-    user.save(update_fields=["password", "is_active"])
+    with transaction.atomic():
+        user.save(update_fields=["password", "is_active"])
+        record("owner.recover", str(user.pk))
     reset(ACCOUNT, user.email)
     return user
 

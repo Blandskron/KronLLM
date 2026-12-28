@@ -14,8 +14,9 @@ def listen(app: Any, host: str, port: int) -> uvicorn.Config:
         ws="none",
         lifespan="on",
         # Su registro de accesos copia la dirección entera, también una clave puesta ahí por error.
-        # El nuestro llega en T1-12.
+        # El nuestro es ``gateway.journal``; el formato de todos lo pone ``core.logs``.
         access_log=False,
+        log_config=None,
         log_level="warning",
         server_header=False,
         # Quien llama no dice desde dónde: esas cabeceras las escribe cualquiera.

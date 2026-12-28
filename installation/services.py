@@ -13,6 +13,7 @@ from django.utils import timezone
 from access.limits import Limit, reset, spend
 from access.models import User
 from access.services import NewUser, create_owner
+from audit.services import Actor, acting, record
 from catalog import services as catalog
 from core import master_key
 from core.master_key import MasterKeyMissing
@@ -59,7 +60,8 @@ def prepare() -> None:
     except MasterKeyMissing:
         if not may_create_key():
             raise
-        master_key.create(settings.KRONLLM)
+        with transaction.atomic():
+            record("master_key.create", master_key.create(settings.KRONLLM).current.id)
 
 
 def may_create_key() -> bool:
@@ -76,9 +78,12 @@ def rotate_master_key() -> bool:
     with transaction.atomic(durable=True):
         catalog.lock()
         # Con más de una, ya hay una rotación empezada: otra clave nueva no la terminaría.
-        if len(master_key.load(settings.KRONLLM).keys) == 1:
-            master_key.rotate(settings.KRONLLM)
-        catalog.renew_credentials()
+        current = master_key.load(settings.KRONLLM)
+        if alone := len(current.keys) == 1:
+            current = master_key.rotate(settings.KRONLLM)
+        renewed = catalog.renew_credentials()
+        if alone or renewed:
+            record("master_key.rotate", current.current.id, credentials=renewed)
     if settings.KRONLLM.master_key_is_external:
         return False
     # Aparte y después: hasta que la base no confirma, la anterior hace falta.
@@ -89,6 +94,7 @@ def rotate_master_key() -> bool:
         _, *old = master_key.load(settings.KRONLLM).keys
         for key in old:
             master_key.retire(settings.KRONLLM, key.id)
+            record("master_key.retire", key.id)
     return True
 
 
@@ -110,8 +116,10 @@ def issue_code() -> tuple[str, datetime]:
     code = "-".join(characters[i : i + 4] for i in range(0, CODE_LENGTH, 4))
     expires_at = timezone.now() + CODE_LIFETIME
     pending = Installation.objects.filter(completed_at=None)
-    if not pending.update(code_hash=_hash(code), code_expires_at=expires_at):
-        raise AlreadyInstalled
+    with transaction.atomic():
+        if not pending.update(code_hash=_hash(code), code_expires_at=expires_at):
+            raise AlreadyInstalled
+        record("setup_code.issue")
     reset(CODE_LIMIT, INSTANCE)
     return code, expires_at
 
@@ -125,7 +133,8 @@ def install_with_code(code: str, owner: NewUser) -> User:
     owner.validate()
     spend(CODE_LIMIT, INSTANCE)
     try:
-        return _install(owner, Q(code_hash=_hash(code), code_expires_at__gt=timezone.now()))
+        with acting(Actor.SETUP_CODE):
+            return _install(owner, Q(code_hash=_hash(code), code_expires_at__gt=timezone.now()))
     except AlreadyInstalled:
         raise InvalidCode from None
 
@@ -145,4 +154,6 @@ def _install(owner: NewUser, condition: Q) -> User:
         )
         if not won:
             raise AlreadyInstalled
-        return create_owner(owner)
+        user = create_owner(owner)
+        record("owner.create", str(user.pk))
+        return user

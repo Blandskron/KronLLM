@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI y el [servidor](#una-petición). Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
+Cómo se organiza KronLLM por dentro. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas y auditoría. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md) y sus razones, en [decisiones](decisiones.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -49,7 +49,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `audit`, `routing`, `usage`, `console` ni `api`.
+`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `routing`, `usage`, `console` ni `api`.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -207,9 +207,9 @@ sequenceDiagram
 
 ### Si falla la base de datos
 
-**Hoy** se sigue con lo último leído, sin hacer esperar a nadie; si no se había leído nada, 503. El resto de esta sección llega con las sondas (T1-12) y el consumo (T1-09).
+**Hoy** se sigue con lo último leído, sin hacer esperar a nadie; si no se había leído nada, 503. `/health/ready` responde 503 ([pruebas](../tests/test_server.py)). **No reinicies por eso:** el proceso perdería la copia con la que sigue atendiendo. El resto de esta sección llega con el consumo (T1-09).
 
-`/health/ready` responde 503. Las peticiones con presupuesto o límite estricto se rechazan con 503. Las demás siguen con la instantánea y su consumo queda en una cola acotada en memoria; si se llena, también se rechazan. Lo perdido en un corte se cuenta y se publica como métrica.
+Las peticiones con presupuesto o límite estricto se rechazan con 503. Las demás siguen con la instantánea y su consumo queda en una cola acotada en memoria; si se llena, también se rechazan. Lo perdido en un corte se cuenta y se publica como métrica.
 
 ## API
 
@@ -225,7 +225,7 @@ Los campos que admite el chat están en [integrar](integrar.md#3-ceñirse-al-con
 - **`model`** es siempre un alias permitido. Nunca una URL ni una credencial.
 - **Errores** con la forma de OpenAI y códigos propios estables. Están en [integrar](integrar.md#rutas-y-errores). El texto original del proveedor no se reenvía: puede llevar datos de la cuenta.
 - **Los SDK de OpenAI repiten solos cualquier 5xx.** Lo que pudo cobrarse lleva `x-should-retry: false`, que el de Python respeta ([prueba](../tests/test_contract.py)).
-- **Cabeceras de respuesta:** hoy, `X-KronLLM-Dropped-Params`. Llegarán `X-Request-Id`, `X-KronLLM-Model` y `X-KronLLM-Attempts`.
+- **Cabeceras de respuesta:** hoy, `X-Request-Id`, `X-Correlation-Id` si se recibió uno válido y `X-KronLLM-Dropped-Params`. Llegarán `X-KronLLM-Model` y `X-KronLLM-Attempts`.
 
 ### Parámetros no admitidos
 
@@ -394,9 +394,52 @@ Las aplicaciones entran con una clave de API; el propietario, con su cuenta loca
 
 ## Observabilidad
 
-- **Registros** JSON, sin cuerpos, cabeceras de autorización ni URL con parámetros.
-- **Correlación:** `X-Request-Id` lo genera siempre KronLLM. El `X-Correlation-Id` recibido se valida, se guarda aparte y se devuelve.
-- **Salud:** `live` no toca nada externo. `ready` comprueba base, migraciones y clave maestra. Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla.
+### Registros
+
+`kronllm serve` escribe en la salida estándar una línea JSON por petición, al terminarla ([código](../core/logs.py), [pruebas](../tests/test_logs.py)). Las demás órdenes hablan con una persona y no la usan.
+
+```json
+{"time": "2026-12-28T10:15:03.120+00:00", "level": "INFO", "logger": "kronllm.request", "message": "petici\u00f3n", "request_id": "9f0c…", "method": "POST", "route": "/v1/chat/completions", "key": "kllm_4k2x…", "alias": "asistente", "stream": true, "status": 200, "duration_ms": 812.4}
+```
+
+- **Lista cerrada:** no se tacha lo sensible, se escribe solo lo que se sabe que no lo es. Quedan fuera la dirección pedida, las cabeceras, el modelo si no existe o la clave no puede usarlo, y la IP de quien llama, que es un dato personal.
+- **`key`** es la parte pública de la clave, la que enseña `kronllm keys list`.
+- **`code`** es el del [error](integrar.md#rutas-y-errores), también si llegó a mitad de un stream que empezó con 200. `client_closed` es que la aplicación se fue; sin nada enviado, con estado 499.
+- **De otra biblioteca** se anota dónde avisó, no su texto: puede citar contenido. De una excepción, su tipo y su sitio.
+- **No se anotan** las sondas que van bien. Una petición que ni siquiera es HTTP la rechaza Uvicorn, sin identificador.
+
+**Correlación:** `X-Request-Id` lo genera siempre KronLLM, va en toda respuesta y está en cada línea de esa petición. El `X-Correlation-Id` recibido se devuelve y se anota aparte si es hexadecimal con guiones, de 16 a 36 caracteres: un UUID o una traza de W3C. Otro se ignora, porque ahí cabría una clave.
+
+### Salud
+
+Sin clave ([código](../installation/health.py), [pruebas](../tests/test_server.py)).
+
+| Sonda | Mira | Úsala para |
+|---|---|---|
+| `/health/live` | Nada externo: `{"ok": true}` | Reiniciar |
+| `/health/ready` | Base, migraciones y clave maestra: 200, o 503 con `{"ok": false, "failing": ["database"]}`. También `migrations` y `master_key` | Enviar tráfico o avisar |
+
+Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas sondas seguidas comparten una lectura cada 2 segundos.
+
+### Auditoría
+
+`kronllm audit` escribe cada cambio administrativo, uno por línea en JSON y del más antiguo al más reciente ([código](../audit/services.py), [pruebas](../tests/test_audit.py)).
+
+| Hecho | Cuándo |
+|---|---|
+| `provider.create`, `provider.update`, `alias.create`, `alias.update` | Cambia de verdad: repetir `apply` no deja rastro |
+| `credential.set` | Se guarda una credencial. No dice cuál |
+| `api_key.create`, `api_key.revoke` | Con su parte pública |
+| `setup_code.issue`, `owner.create`, `owner.recover` | Con el identificador del propietario, no su correo |
+| `master_key.create`, `master_key.rotate`, `master_key.retire` | Con el identificador de la clave maestra |
+
+- **En la misma transacción que el cambio:** si no se puede anotar, no se cambia. El archivo de la clave maestra no es parte de la base: un corte justo al cambiarlo puede dejarlo sin su hecho.
+- **Solo se añade.** KronLLM no cambia ni borra un hecho; quien administra la base, sí podría.
+- **`actor`** es `terminal`, `setup_code` o, si nadie lo dijo, `unknown`. Quien ejecuta órdenes en el servidor no se identifica como persona.
+- **No caduca** todavía, y cambiar la base a mano no deja rastro.
+
+### Lo que falta
+
 - **Métricas y trazas,** en la 0.5, con etiquetas acotadas: nunca clave, usuario, petición ni contenido. Hacia un proveedor externo no se propaga `traceparent`.
 
 ## Imagen y despliegue

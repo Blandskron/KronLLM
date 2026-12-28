@@ -172,6 +172,7 @@ def test_the_openai_sdk_talks_to_the_server(serve: Any, upstream: Upstream) -> N
         whole = client.chat.completions.create(model="asistente", messages=[QUESTION])
         assert whole.choices[0].message.content == "Hola"
         assert whole.usage.total_tokens == 9
+        assert len(whole._request_id) == 32
         with client.chat.completions.stream(
             model="asistente", messages=[QUESTION], tools=tools
         ) as running:
@@ -204,6 +205,7 @@ def test_the_openai_sdk_understands_our_errors(serve: Any, upstream: Upstream) -
         with pytest.raises(openai.NotFoundError) as missing:
             client.chat.completions.create(model="otro", messages=[QUESTION])
         assert (missing.value.code, missing.value.param) == ("model_not_found", "model")
+        assert len(missing.value.request_id) == 32
         with pytest.raises(openai.AuthenticationError):
             client.with_options(api_key="kllm_mala").models.list()
         upstream.reply(cut_stream("Media"))

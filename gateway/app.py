@@ -1,10 +1,13 @@
-"""El plano de datos: ``/v1``, con la forma de OpenAI. Una petición, un destino, un intento."""
+"""El plano de datos: ``/v1``, con la forma de OpenAI, y las sondas.
+
+Una petición, un destino, un intento.
+"""
 
 import asyncio
 import re
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
@@ -17,11 +20,13 @@ from starlette.types import Message, Receive, Scope, Send
 
 from access.keys import Caller
 from catalog.live import Route, Routes
+from core.logs import note
 from core.net import Outbound, Timeouts
 from gateway import attempt, chat_completions, embeddings
 from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
-from gateway.snapshot import Snapshots
+from gateway.journal import CLIENT_CLOSED, Journal
+from gateway.snapshot import Shared, Snapshot, snapshots
 from protocol.events import Event, Finished
 from protocol.failure import Kind, UpstreamFailure
 from protocol.model import Call, Effect, Loss
@@ -29,6 +34,7 @@ from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
 from providers.adapter import Target
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
+NO_STORE = {"cache-control": "no-store"}
 
 
 @dataclass(frozen=True)
@@ -41,6 +47,10 @@ class Limits:
     first: float = 120
     idle: float = 60
     total: float = 600
+
+
+# En el registro. Quien se fue no lo recibe.
+GONE = "client_closed"
 
 
 class Gone(Exception):
@@ -88,8 +98,10 @@ class _Stream(Response):
         self._work = work
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        with suppress(Gone):
+        try:
             await _unless_gone(receive, self._work(scope, receive, send))
+        except Gone:
+            note(code=GONE)
 
 
 def _part(data: bytes, *, more: bool = True) -> Message:
@@ -98,7 +110,7 @@ def _part(data: bytes, *, more: bool = True) -> Message:
 
 @dataclass(frozen=True)
 class _Gateway:
-    snapshots: Snapshots
+    snapshots: Shared[Snapshot]
     outbound: Outbound
     limits: Limits
 
@@ -112,6 +124,7 @@ class _Gateway:
             text = "falta una clave de KronLLM válida: Authorization: Bearer kllm_…"
             headers = {"www-authenticate": "Bearer"}
             raise ApiError(401, "invalid_api_key", text, headers=headers)
+        note(key=caller.key)
         return caller, snapshot.routes
 
     async def _read(self, request: Request) -> Object:
@@ -144,6 +157,7 @@ class _Gateway:
             # Lo mismo si no existe que si no se puede usar. Y sin repetirlo: pudo ser una clave.
             text = "ese modelo no existe o tu clave no puede usarlo: mira /v1/models"
             raise ApiError(404, "model_not_found", text, "model")
+        note(alias=route.alias)
         return route
 
     def _target(self, route: Route) -> Target:
@@ -168,6 +182,7 @@ class _Gateway:
         body = await self._read(request)
         alias, parsed = chat_completions.parse_request(body)
         call, losses = parsed.value, parsed.losses
+        note(stream=call.stream)
         route = self._find(caller, routes, alias)
         target = self._target(route)
         if broken := tuple(loss for loss in losses if loss.effect is Effect.CONTRACT):
@@ -257,7 +272,7 @@ class _Gateway:
                         break
             await send(_part(b"", more=False))
         except Exception as error:
-            failure = describe(error)
+            failure = _failure(error)
             if not started:
                 await failure.response()(scope, receive, send)
                 return
@@ -306,37 +321,69 @@ def _answering(handler: Handler) -> Handler:
         try:
             return await handler(request)
         except Gone:
-            return Response(status_code=499)
+            note(code=GONE)
+            return Response(status_code=CLIENT_CLOSED)
         except Exception as error:
-            return describe(error).response()
+            return _failure(error).response()
 
     return endpoint
 
 
+def _failure(error: Exception) -> ApiError:
+    failure = describe(error)
+    note(code=failure.code)
+    return failure
+
+
 async def _no_route(request: Request, error: Exception) -> Response:
     if isinstance(error, HTTPException) and error.status_code == 405:
-        return ApiError(405, "method_not_allowed", "esa ruta no admite ese método").response()
-    return ApiError(404, "not_found", "esa ruta no existe").response()
+        text = "esa ruta no admite ese método"
+        return _failure(ApiError(405, "method_not_allowed", text)).response()
+    return _failure(ApiError(404, "not_found", "esa ruta no existe")).response()
+
+
+# --- Sondas. Sin clave: solo dicen si funciona y qué parte no.
+
+
+async def _live(_: Request) -> Response:
+    """No mira nada de fuera: si no responde, lo que hay que reiniciar es KronLLM."""
+    return _json({"ok": True}, NO_STORE)
+
+
+def _ready(failing: Shared[Sequence[str]]) -> Handler:
+    async def endpoint(_: Request) -> Response:
+        broken = await failing.get()
+        body: Object = {"ok": not broken, "failing": list[Json](broken)}
+        return Response(wire(body), 503 if broken else 200, NO_STORE, "application/json")
+
+    return endpoint
 
 
 def create_app(
+    failing: Callable[[], Sequence[str]],
     private: frozenset[str] = frozenset(),
     limits: Limits = Limits(),
 ) -> FastAPI:
-    outbound, snapshots = Outbound(private), Snapshots()
-    gateway = _Gateway(snapshots, outbound, limits)
+    """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base."""
+    outbound, current = Outbound(private), snapshots()
+    health = Shared(failing, "health")
+    gateway = _Gateway(current, outbound, limits)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
             yield
         finally:
-            await snapshots.close()
+            # A la vez: si la base no responde, cada una espera hasta 5 segundos.
+            await asyncio.gather(current.close(), health.close())
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)
     app.add_exception_handler(HTTPException, _no_route)
+    app.add_middleware(Journal)
     for method, path, handler in (
+        ("GET", "/health/live", _live),
+        ("GET", "/health/ready", _ready(health)),
         ("GET", "/v1/models", gateway.models),
         ("GET", "/v1/models/{alias}", gateway.model),
         ("POST", "/v1/chat/completions", gateway.chat),

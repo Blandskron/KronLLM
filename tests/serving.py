@@ -23,6 +23,7 @@ from core import master_key
 from core.secret import Secret
 from core.settings import load
 from gateway.app import Limits, create_app
+from installation.health import failing
 from tenancy.models import Organization
 from tenancy.services import default_organization
 
@@ -126,7 +127,7 @@ def a_server(mine: Organization, settings: Any) -> Iterator[Serve]:
 
     def start(limits: Limits | None = None, **options: Any) -> Client:
         _, key = create_key(mine, "app", **options)
-        app = create_app(settings.KRONLLM.private_providers, limits or Limits())
+        app = create_app(failing, settings.KRONLLM.private_providers, limits or Limits())
         context = listening(app)
         running.append(context)
         return Client(context.__enter__(), key.reveal())

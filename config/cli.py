@@ -171,14 +171,33 @@ def _revoke_key(identifier: str) -> None:
     print(f"Clave revocada: {row} ({row.name}).")
 
 
+def _audit() -> None:
+    import json
+
+    from audit.services import events
+
+    for event in events():
+        entry = {
+            "time": event.created_at.isoformat(),
+            "actor": event.actor,
+            "action": event.action,
+            "target": event.target,
+            "organization": event.organization_id and str(event.organization_id),
+            "details": event.details,
+        }
+        # En ASCII: al redirigirlo, Windows no escribe UTF-8.
+        print(json.dumps(entry))
+
+
 def _serve(host: str, port: int) -> None:
     import uvicorn
     from django.conf import settings
     from django.db import connections
 
     from config.server import listen
-    from core import master_key
+    from core import logs, master_key
     from gateway.app import create_app
+    from installation.health import failing
     from installation.services import is_migrated
 
     # Todo lo que falle, mejor antes de abrir el puerto que en la primera petición.
@@ -186,7 +205,9 @@ def _serve(host: str, port: int) -> None:
         raise Mistake("la base de datos no está al día: ejecuta «kronllm migrate»")
     master_key.load(settings.KRONLLM)
     connections.close_all()
-    server = uvicorn.Server(listen(create_app(settings.KRONLLM.private_providers), host, port))
+    logs.configure()
+    app = create_app(failing, settings.KRONLLM.private_providers)
+    server = uvicorn.Server(listen(app, host, port))
     where = f"[{host}]" if ":" in host else host
     print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)
     with suppress(KeyboardInterrupt):
@@ -233,6 +254,7 @@ def _parser() -> argparse.ArgumentParser:
     text = "Dice qué falla y cómo arreglarlo. Pide a cada proveedor su lista de modelos; no gasta."
     doctor = order("doctor", text)
     doctor.add_argument("--json", action="store_true", help="para que lo lea un programa")
+    order("audit", "Escribe los cambios administrativos, uno por línea en JSON.")
     serve = order("serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI.")
     # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
     serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
@@ -269,6 +291,8 @@ def _run(options: argparse.Namespace) -> int:
             _apply(options.file)
         case "doctor":
             return _doctor(as_json=options.json)
+        case "audit":
+            _audit()
         case "serve":
             _serve(options.host, options.port)
         case "keys":
@@ -308,11 +332,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     from django.db import OperationalError, ProgrammingError
 
     from access.services import AccessError
+    from audit.services import Actor, acting
     from catalog.services import CatalogError
     from installation.services import InstallationError
 
     try:
-        return _run(options)
+        with acting(Actor.TERMINAL):
+            return _run(options)
     except (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError) as error:
         return _fail(str(error))
     except ValidationError as error:
