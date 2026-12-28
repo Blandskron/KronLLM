@@ -17,6 +17,9 @@ from providers.profiles import PROFILES
 class Route:
     alias: str
     created: int
+    # Su nombre y el del modelo allí. Para anotar a quién se pidió.
+    provider: str
+    model: str
     adapter: Adapter
     # ``None`` si su credencial no se puede abrir. Las demás rutas siguen funcionando.
     target: Target | None
@@ -82,6 +85,8 @@ class Reader:
             known[row.organization_id, row.name] = Route(
                 row.name,
                 int(row.created_at.timestamp()),
+                provider.name,
+                row.model,
                 profile.adapter,
                 Target(provider.base_url, row.model, credential) if usable else None,
             )

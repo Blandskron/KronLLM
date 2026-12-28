@@ -2,7 +2,7 @@
 
 > Para agentes y personas. Si te han pedido **usarlo desde otro proyecto**, sigue [docs/integrar.md](docs/integrar.md).
 
-**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión, salida de red protegida, proveedores con su credencial y sus alias, claves de API, envío de chat, respuestas en JSON y embeddings a lo compatible con OpenAI, servidor, registros, sondas y auditoría. Se instala sin programar, con `kronllm.toml`, `kronllm apply`, `doctor` y `serve`. **No hay** pantallas ni Compose, y la imagen publicada no trae nada de esto. **Siguiente:** T1-09.
+**Estado:** en la [E1](ROADMAP.md#e1-un-agente-lo-integra). Hay modelo canónico y traducciones, cifrado, organización por defecto, propietario con su sesión, salida de red protegida, proveedores con su credencial y sus alias, claves de API, envío de chat, respuestas en JSON y embeddings a lo compatible con OpenAI, servidor, registros, sondas, auditoría y consumo por petición. Se instala sin programar, con `kronllm.toml`, `kronllm apply`, `doctor` y `serve`. **No hay** pantallas ni Compose, y la imagen publicada no trae nada de esto. **Siguiente:** T1-11.
 
 **Dónde mirar:** qué falta, en el [roadmap](ROADMAP.md); cómo encaja, en la [arquitectura](docs/arquitectura.md); por qué, en las [decisiones](docs/decisiones.md); qué se protege, en [seguridad](SECURITY.md). **Un fallo de seguridad no va en una incidencia ni en un pull request.**
 

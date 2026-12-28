@@ -969,6 +969,10 @@ def test_from_an_empty_folder_to_an_answer(tmp_path: Path, upstream: Upstream) -
         assert client.ask().json()["choices"][0]["message"]["content"] == "Hola"
         assert upstream.requests[-1].headers["authorization"] == f"Bearer {CREDENTIAL}"
         assert upstream.requests[-1].json()["model"] == "modelo-real"
+        # Con el servidor en marcha: el consumo se guarda en un segundo, y sin pararlo.
+        while not (spent := json.loads(run("usage", "--json").stdout)["totals"]):
+            assert time.monotonic() < deadline + 20
+        assert [(total["name"], total["input_tokens"]) for total in spent] == [("asistente", 7)]
     finally:
         server.terminate()
         output, rest = server.communicate(timeout=20)

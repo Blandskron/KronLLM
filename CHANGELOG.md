@@ -17,6 +17,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 - `kronllm serve` escribe en su salida estándar una línea JSON por petición, sin contenido, claves ni direcciones. Cada respuesta lleva su `X-Request-Id`, y se devuelve el `X-Correlation-Id` recibido si es un UUID o una traza.
 - `/health/live` y `/health/ready`, sin clave: si el proceso responde, y si la base, sus migraciones y la clave maestra están listas.
 - `kronllm audit` enseña cada cambio de proveedores, credenciales, alias, claves, propietario y clave maestra. Solo se añade. Lo anterior a esta versión no consta.
+- `kronllm usage` suma peticiones, tokens y tiempo por alias, clave o proveedor; con `--each`, enseña cada petición. Lo que el proveedor no informa consta como desconocido, no como cero. Si la base no responde, el consumo espera en memoria; con 10 000 peticiones pendientes, se rechazan las nuevas con 503.
 - `kronllm rotate-master-key` cambia la clave maestra y vuelve a cifrar las credenciales.
 - Base de datos en SQLite o PostgreSQL, con una organización y un proyecto por defecto.
 - Órdenes `kronllm migrate`, `setup-code`, `create-owner` y `recover-owner`: preparar la instancia, crear a su propietario una sola vez y recuperar su acceso. Sesión con límite de intentos, aún sin pantalla.

@@ -10,6 +10,7 @@
 !protocol
 !providers
 !tenancy
+!usage
 !pyproject.toml
 !uv.lock
 !LICENSE

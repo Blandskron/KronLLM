@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from access.models import ApiKey
     from core.settings import ConfigurationError
     from installation.report import Check
+    from usage.models import RequestRecord
 
 
 class Mistake(Exception):
@@ -189,6 +190,48 @@ def _audit() -> None:
         print(json.dumps(entry))
 
 
+def _usage(days: int, by: str, *, each: bool, as_json: bool) -> None:
+    import json
+    from dataclasses import asdict
+
+    from tenancy.services import default_organization
+    from usage.services import By, requests, totals
+
+    organization = default_organization()
+    if each:
+        for row in requests(organization, days):
+            print(json.dumps(_request(row)))
+        return
+    found = totals(organization, days, By(by))
+    if as_json:
+        print(json.dumps({"days": days, "by": by, "totals": [asdict(t) for t in found]}, indent=2))
+        return
+    if not found:
+        print("No hay peticiones en esos días.", file=sys.stderr)
+        return
+    width = max(len(by), *(len(total.name) for total in found))
+    titles = ("peticiones", "fallidas", "entrada", "salida", "sin dato", "media ms")
+    print(f"{by:<{width}}" + "".join(f"{title:>13}" for title in titles))
+    for total in found:
+        tokens = (total.input_tokens, total.output_tokens, total.unknown)
+        numbers = (total.requests, total.failed, *tokens, total.average_ms)
+        print(f"{total.name:<{width}}" + "".join(f"{number:>13}" for number in numbers))
+
+
+def _request(row: RequestRecord) -> dict[str, object]:
+    names = ("kind", "alias", "provider", "model", "stream", "status", "code")
+    tokens = ("input", "cache_read", "cache_write", "output", "reasoning")
+    return {
+        "time": row.started_at.isoformat(),
+        "request_id": str(row),
+        "key": str(row.api_key),
+        **{name: getattr(row, name) for name in names},
+        "duration_ms": row.duration_ms,
+        "first_ms": row.first_ms,
+        **{f"{name}_tokens": getattr(row, f"{name}_tokens") for name in tokens},
+    }
+
+
 def _serve(host: str, port: int) -> None:
     import uvicorn
     from django.conf import settings
@@ -255,6 +298,15 @@ def _parser() -> argparse.ArgumentParser:
     doctor = order("doctor", text)
     doctor.add_argument("--json", action="store_true", help="para que lo lea un programa")
     order("audit", "Escribe los cambios administrativos, uno por línea en JSON.")
+    text = "Peticiones, tokens y tiempo, por alias. No enseña contenido: no se guarda."
+    usage = order("usage", text)
+    usage.add_argument("--days", type=int, default=30, metavar="DÍAS", help="30 si no se dice")
+    text = "suma por alias, por clave o por proveedor y modelo"
+    usage.add_argument("--by", choices=("alias", "key", "provider"), default="alias", help=text)
+    shape = usage.add_mutually_exclusive_group()
+    shape.add_argument("--json", action="store_true", help="los totales, para un programa")
+    text = "en vez de sumar, cada petición, una por línea en JSON"
+    shape.add_argument("--each", action="store_true", help=text)
     serve = order("serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI.")
     # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
     serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
@@ -293,6 +345,8 @@ def _run(options: argparse.Namespace) -> int:
             return _doctor(as_json=options.json)
         case "audit":
             _audit()
+        case "usage":
+            _usage(options.days, options.by, each=options.each, as_json=options.json)
         case "serve":
             _serve(options.host, options.port)
         case "keys":
@@ -335,11 +389,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     from audit.services import Actor, acting
     from catalog.services import CatalogError
     from installation.services import InstallationError
+    from usage.services import UsageError
 
+    known = (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError, UsageError)
     try:
         with acting(Actor.TERMINAL):
             return _run(options)
-    except (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError) as error:
+    except known as error:
         return _fail(str(error))
     except ValidationError as error:
         return _fail(" ".join(error.messages))
