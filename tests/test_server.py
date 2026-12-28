@@ -512,11 +512,18 @@ def test_who_does_not_read_does_not_fill_the_memory(serve: Serve, upstream: Upst
 
     upstream.reply(Reply(headers=SSE, chunks=many()))
     connection = serve().open("POST", "/v1/chat/completions", question(stream=True))
-    time.sleep(1)
-    before = sent
-    time.sleep(0.5)
-    assert sent == before  # lo que cabe en los búferes, y nada más
-    connection.close()
+    try:
+        # Llena los búferes, tarde lo que tarde el equipo, y ahí se detiene.
+        deadline, before = time.monotonic() + 15, -1
+        while sent == 0 or sent != before:
+            assert time.monotonic() < deadline, "sigue recibiendo sin que nadie lea"
+            before = sent
+            time.sleep(1)
+        # Unos 30 MB: más de lo que cabe en los búferes de cualquier sistema, y menos de los
+        # 64 MiB en que se corta una respuesta, que también la detendrían.
+        assert sent < 500
+    finally:
+        connection.close()
     assert upstream.disconnected.wait(5)
 
 
