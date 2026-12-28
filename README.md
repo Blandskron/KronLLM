@@ -29,6 +29,7 @@ client.chat.completions.create(model="asistente", messages=[{"role": "user", "co
 ## Qué puedes hacer hoy
 
 - **Probarlo en tu equipo,** desde este repositorio y sin programar: un archivo dice qué proveedores y modelos usas, y unas pocas órdenes lo ponen en marcha.
+- **Saber qué se gasta.** `kronllm usage` suma los tokens por alias, clave o proveedor, y `kronllm audit` dice qué se ha cambiado.
 - **Dejar tu proyecto preparado.** Con el [manual](docs/integrar.md), un agente reúne tus llamadas a modelos en tres variables. Pasar a KronLLM es cambiar sus valores.
 
 ## Por qué
@@ -47,8 +48,9 @@ No es un framework de agentes ni un RAG.
 |---|---|
 | Conectar tu proyecto, tú o tu agente | [Integrar](docs/integrar.md) |
 | Saber qué falta y en qué orden | [Roadmap](ROADMAP.md) |
+| Saber qué ha cambiado | [Registro de cambios](CHANGELOG.md) |
 | Cambiar KronLLM | [AGENTS](AGENTS.md) |
-| Entenderlo por dentro | [Arquitectura](docs/arquitectura.md) y [decisiones](docs/decisiones.md) |
+| Entenderlo por dentro, y por qué es así | [Arquitectura](docs/arquitectura.md) |
 | Saber qué protege y avisar de un fallo | [Seguridad](SECURITY.md) |
 
 ## Licencia

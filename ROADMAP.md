@@ -61,7 +61,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T2-01 | Frontera de datos | — | Todo destino es `local` o `external`; una clave limitada a `local` no llega a un externo por ningún alias ([ADR-10](docs/decisiones.md#adr-10)) | S |
+| T2-01 | Frontera de datos | — | Todo destino es `local` o `external`; una clave limitada a `local` no llega a un externo por ningún alias ([ADR-10](docs/arquitectura.md#adr-10)) | S |
 | T2-02 | Piloto en KronLearn | T2-01 | Solo con entorno; su modo JSON funciona; sin consentimiento, nada sale | S |
 | T2-03 | Piloto en KronDocs | T2-01 | Su administración deja elegir `openai_compatible`, que hoy solo leen sus servicios; chat con streaming y agentes con herramientas | M |
 | T2-04 | Piloto en KronFlow | T2-01 | Su dirección pasa a ser configurable; se respeta `allow_external_ai_transfer` | M |
@@ -120,7 +120,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Terminada cuando | Tamaño |
 |---|---|---|---|
-| T0-05 | Medir el plano de datos | Medido en un equipo sin otra carga, con el [programa](tests/bench_data_plane.py) ya escrito, al que hay que añadir `httpcore2`; confirma o cambia [ADR-02](docs/decisiones.md#adr-02) | S |
+| T0-05 | Medir el plano de datos | Medido en un equipo sin otra carga, con el [programa](tests/bench_data_plane.py) ya escrito, al que hay que añadir `httpcore2`; confirma o cambia [ADR-02](docs/arquitectura.md#adr-02) | S |
 | T6-01 | Contrato 1.0 | Lo que no cambia, por escrito y con prueba | S |
 | T6-02 | Segunda prueba con agentes | La de T1-16, con más lenguajes y con agentes de varios fabricantes | M |
 | T6-03 | Revisión de seguridad | Cada amenaza con su evidencia; lo pendiente, publicado | M |
@@ -156,7 +156,7 @@ Nadie más puede resolverlos.
 
 | ID | Decisión | Hace falta para |
 |---|---|---|
-| P-01 | Confirmar Apache-2.0 ([ADR-18](docs/decisiones.md#adr-18)) | Aceptar contribuciones y publicar la 0.1 |
+| P-01 | Confirmar Apache-2.0 ([ADR-18](docs/arquitectura.md#adr-18)) | Aceptar contribuciones y publicar la 0.1 |
 | P-02 | Logotipos de KronLLM y color de marca; registrarla en KronDesignSystem | Consola, en E2. Mientras, la marca `blandskron` |
 | P-03 | Proteger `develop` y `main`, y activar los avisos privados de seguridad en GitHub | Publicar la 0.1 |
 | P-04 | Cuentas de prueba con tope de gasto en los proveedores | T0-06 y las pruebas reales de E1 y E2 |
