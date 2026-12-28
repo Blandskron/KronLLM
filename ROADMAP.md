@@ -2,7 +2,7 @@
 
 **La meta:** alguien necesita un modelo de lenguaje en su proyecto, descarga la imagen y le dice a su agente «intégralo». El agente lee [un manual](docs/integrar.md), levanta KronLLM y deja la aplicación respondiendo, sin abrir un navegador.
 
-**Hoy** funciona desde este repositorio, sin programar nada; con la imagen publicada, todavía no. **Siguiente:** T1-13.
+**Hoy** funciona desde este repositorio, sin programar nada; con la imagen publicada, todavía no. **Siguiente:** T1-12.
 
 Aquí está **solo lo que falta**, y no hay otra lista. Lo terminado sale de aquí y queda en el [registro de cambios](CHANGELOG.md).
 
@@ -48,11 +48,10 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T1-13 | JSON | — | `response_format` con `json_object` y `json_schema` llega al proveedor; si el modelo no lo admite, 400 que lo dice. KronLearn lo envía | S |
 | T1-12 | Registros y salud | — | JSON sin secretos ni contenido, probado sembrando uno; `live` y `ready`; `X-Request-Id` propio; cambios administrativos auditados | M |
 | T1-09 | Consumo | — | Tokens, latencia y resultado por petición, sin contenido; se consulta con una orden | S |
 | T1-11 | Compose y copia | — | Un servicio y un volumen; arranca a la primera en Windows, macOS y Linux, con Ollama en el equipo o una clave de proveedor; copia y restauración con la clave maestra | M |
-| T1-15 | Manual ejecutable | T1-11, T1-13 | La CI ejecuta cada orden de [integrar](docs/integrar.md); ejemplos en Python y JavaScript; `kronllm guide` lo escribe sin clonar el repositorio; cada error trae un código que el manual explica | M |
+| T1-15 | Manual ejecutable | T1-11 | La CI ejecuta cada orden de [integrar](docs/integrar.md); ejemplos en Python y JavaScript; `kronllm guide` lo escribe sin clonar el repositorio; cada error trae un código que el manual explica | M |
 | T1-16 | Prueba con agentes | T1-15 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
 | T1-17 | Publicar la 0.1 | todas | Imagen firmada, SBOM y ficha de Docker Hub; pendientes P-01, P-03 y P-05 resueltos; autorización del propietario | S |
 

@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import pytest
-from samples import ANTHROPIC_HARD, GEMINI_HARD, follow, result, stream
+from samples import ANTHROPIC_HARD, GEMINI_HARD, ask, follow, result, stream
 from serving import a_server, an_instance  # noqa: F401
 from test_canonical import FULL
 from upstream import CALLS as upstream_calls
@@ -25,7 +25,7 @@ from upstream import (
 
 from gateway.chat_completions import StreamEncoder, build_response, parse_request
 from protocol.embeddings import Embed
-from protocol.model import Call
+from protocol.model import Call, JsonFormat
 from protocol.reading import wire
 from providers import chat_completions, gemini, messages
 from providers.embeddings import build_request as build_embeddings
@@ -43,6 +43,7 @@ CALLS = {
         messages.parse_response(ANTHROPIC_HARD), result("toolu_1"), result("toolu_2")
     ),
     "de Gemini": follow(gemini.parse_response(GEMINI_HARD), result("fc1"), result("fc2")),
+    "en JSON": Call(ask().messages, response_format=JsonFormat()),
 }
 
 
@@ -177,6 +178,19 @@ def test_the_openai_sdk_talks_to_the_server(serve: Any, upstream: Upstream) -> N
             message = running.get_final_completion().choices[0].message
         found = [(c.id, c.function.name, c.function.arguments) for c in message.tool_calls]
         assert found == upstream_calls
+
+        class Forecast(pydantic.BaseModel):  # type: ignore[misc, name-defined]
+            zona: str
+            grados: float
+
+        upstream.reply(chat('{"zona": "París", "grados": 15}'))
+        parsed = client.chat.completions.parse(
+            model="asistente", messages=[QUESTION], response_format=Forecast
+        )
+        assert parsed.choices[0].message.parsed == Forecast(zona="París", grados=15)
+        sent = upstream.requests[-1].json()["response_format"]["json_schema"]
+        assert (sent["name"], sent["strict"]) == ("Forecast", True)
+        assert sent["schema"]["required"] == ["zona", "grados"]
 
         # El SDK pide base64 y lo convierte él.
         upstream.reply(embeddings([0.5, -1.0]))

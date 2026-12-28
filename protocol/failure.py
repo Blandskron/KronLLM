@@ -16,6 +16,7 @@ class Kind(StrEnum):
     CREDENTIAL = "credential"
     NOT_FOUND = "not_found"  # casi siempre, un modelo que ese proveedor no tiene
     REJECTED = "rejected"  # la petición no le vale: repetirla dará lo mismo
+    FORMAT = "format"  # no admite el ``response_format`` pedido: tampoco sirve repetirla
     SERVER = "server"
     UNCERTAIN = "uncertain"  # **pudo cobrarse**
 
@@ -29,6 +30,7 @@ TEXTS = {
     Kind.CREDENTIAL: "el proveedor rechaza la credencial",
     Kind.NOT_FOUND: "el proveedor no encuentra el modelo",
     Kind.REJECTED: "el proveedor rechaza la petición",
+    Kind.FORMAT: "el modelo no admite ese response_format: el tipo o el esquema",
     Kind.SERVER: "el proveedor falló",
     Kind.UNCERTAIN: "el proveedor no terminó una respuesta válida",
 }

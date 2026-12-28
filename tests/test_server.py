@@ -223,6 +223,34 @@ def test_what_was_left_out_is_said(serve: Serve, upstream: Upstream) -> None:
     assert "x-kronllm-dropped-params" not in client.ask().headers
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_model_without_json_is_a_400_that_says_so(
+    serve: Serve, upstream: Upstream, stream: bool
+) -> None:
+    refused = {"message": ANSWER, "type": "invalid_request_error", "param": "response_format"}
+    upstream.reply(Reply(400, body=json.dumps({"error": refused}).encode()))
+
+    answer = serve().ask(response_format={"type": "json_object"}, stream=stream)
+
+    assert answer.status == 400
+    assert answer.error["code"] == "unsupported_capability"
+    assert answer.error["param"] == "response_format"
+    assert "response_format" in answer.error["message"]
+    assert ANSWER not in answer.error["message"]
+    assert answer.headers["x-should-retry"] == "false"
+    assert len(upstream.requests) == 1
+
+
+def test_what_kronlearn_sends(serve: Serve, upstream: Upstream) -> None:
+    """Su ``OpenAICompatibleProvider`` en modo JSON, leído en su código el 2026-12-28."""
+    upstream.reply(chat('{"nota": 7}'))
+
+    answer = serve().ask(temperature=0.2, max_tokens=800, response_format={"type": "json_object"})
+
+    assert answer.json()["choices"][0]["message"]["content"] == '{"nota": 7}'
+    assert upstream.requests[0].json()["response_format"] == {"type": "json_object"}
+
+
 # --- Embeddings
 
 

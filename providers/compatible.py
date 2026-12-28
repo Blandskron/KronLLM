@@ -67,10 +67,13 @@ class Compatible:
         return embeddings.parse_response(body, embed)
 
     def classify(self, status: int, headers: Mapping[str, str], body: bytes) -> UpstreamFailure:
-        names = _names(body)
+        error = _error(body)
+        names = [label(value) for name in ("code", "type") if (value := error.get(name))]
         kind = KINDS.get(status, _unlisted(status))
         if kind is Kind.RATE_LIMITED and any(SPENT.fullmatch(name) for name in names):
             kind = Kind.QUOTA
+        if kind is Kind.REJECTED and _blames_format(error):
+            kind = Kind.FORMAT
         asked = headers.get("retry-after", "")
         return UpstreamFailure(
             kind,
@@ -86,13 +89,17 @@ def _unlisted(status: int) -> Kind:
     return Kind.SERVER if status >= 500 else Kind.REJECTED
 
 
-def _names(body: bytes) -> list[str]:
-    """El código y el tipo del error. Ollama puede dar solo un texto, que no se guarda."""
+def _error(body: bytes) -> Object:
+    """El error, que Ollama puede dar solo como texto. Su mensaje se mira, pero no se guarda."""
     try:
         answer = loads(body, "error")
     except Malformed:
-        return []
+        return {}
     failure: Json = answer.get("error") if isinstance(answer, dict) else None
-    if not isinstance(failure, dict):
-        return []
-    return [label(value) for name in ("code", "type") if (value := failure.get(name))]
+    return failure if isinstance(failure, dict) else {"message": failure}
+
+
+def _blames_format(error: Object) -> bool:
+    """Si culpa a ``response_format``. Manda ``param``; el mensaje, solo si no lo dice."""
+    blamed = error.get("param") or error.get("message")
+    return isinstance(blamed, str) and "response_format" in blamed

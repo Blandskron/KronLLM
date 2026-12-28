@@ -13,7 +13,7 @@ from typing import Any
 
 import anyio
 import pytest
-from samples import PICTURE, WEATHER, ask, follow, result
+from samples import FORECAST, PICTURE, SCHEMA, WEATHER, ask, follow, result
 from upstream import (
     CALLS,
     SSE,
@@ -43,6 +43,7 @@ from protocol.model import (
     Call,
     Effect,
     Image,
+    JsonFormat,
     Loss,
     Message,
     Reasoning,
@@ -300,6 +301,52 @@ def test_ollama_gets_an_embedded_image_without_its_detail(upstream: Upstream) ->
 
 
 @every
+@both
+def test_any_json(upstream: Upstream, kind: str, streaming: bool) -> None:
+    upstream.reply(chat_stream('{"a"', ":1}") if streaming else chat('{"a":1}'))
+    call = Call(ask().messages, (WEATHER,), response_format=JsonFormat())
+
+    assert send(upstream, kind, call, streaming=streaming).content == (Text('{"a":1}'),)
+    assert upstream.requests[0].json()["response_format"] == {"type": "json_object"}
+
+
+@every
+def test_a_schema_for_the_answer(upstream: Upstream, kind: str) -> None:
+    upstream.reply(chat("{}"))
+    adapter, where = PROFILES[kind].adapter, target(upstream)
+    call = Call(ask().messages, response_format=FORECAST)
+
+    answer = run(upstream, lambda out: attempt.complete(out, adapter, where, call, QUICK))
+
+    sent = upstream.requests[0].json()["response_format"]
+    asked = {"name": "tiempo", "schema": SCHEMA, "strict": True}
+    if kind == "ollama":
+        assert answer.losses == (Loss("response_format.description", Effect.CONTEXT),)
+    else:
+        assert answer.losses == ()
+        asked["description"] = "El tiempo en un lugar"
+    assert sent == {"type": "json_schema", "json_schema": asked}
+    # Hay modelos que escriben los campos en el orden del esquema.
+    assert list(sent["json_schema"]["schema"]["properties"]) == ["zona", "grados"]
+
+
+@every
+@pytest.mark.parametrize("what", ["streaming", "herramientas"])
+def test_groq_does_not_combine_a_schema(upstream: Upstream, kind: str, what: str) -> None:
+    streaming = what == "streaming"
+    upstream.reply(chat_stream() if streaming else chat())
+    tools = () if streaming else (WEATHER,)
+    call = Call(ask().messages, tools, response_format=JsonFormat(SCHEMA, "tiempo"))
+    if kind != "groq":
+        send(upstream, kind, call, streaming=streaming)
+        assert len(upstream.requests) == 1
+        return
+    with pytest.raises(CannotExpress, match=f"json_schema con {what}"):
+        send(upstream, kind, call, streaming=streaming)
+    assert upstream.requests == []
+
+
+@every
 def test_the_size_of_a_vector(upstream: Upstream, kind: str) -> None:
     upstream.reply(embeddings([1.0, 2.0]))
     embed = Embed(("uno",), dimensions=2)
@@ -394,6 +441,41 @@ def test_an_error_is_classified(
     run(upstream, work)
     # Una petición por llamada: aquí no se repite nada.
     assert len(upstream.requests) == 2 * len(PROFILES)
+
+
+TOLD = "Invalid parameter: 'response_format' is not supported with this model"
+
+
+@every
+@both
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ({"message": PRIVATE, "param": "response_format"}, Kind.FORMAT),
+        ({"message": PRIVATE, "param": "response_format.json_schema.schema"}, Kind.FORMAT),
+        ({"message": f"{TOLD} {PRIVATE}", "param": None}, Kind.FORMAT),
+        (f"{TOLD} {PRIVATE}", Kind.FORMAT),
+        # OpenAI exige la palabra «JSON» en los mensajes: el modelo sí lo admite.
+        ({"message": f"{TOLD} {PRIVATE}", "param": "messages"}, Kind.REJECTED),
+        ({"message": PRIVATE, "param": 7}, Kind.REJECTED),
+        (None, Kind.REJECTED),
+    ],
+    ids=["param", "dentro", "mensaje", "solo texto", "otro campo", "ilegible", "nada"],
+)
+def test_a_model_without_that_format_is_told_apart(
+    upstream: Upstream, kind: str, streaming: bool, error: object, expected: Kind
+) -> None:
+    upstream.reply(Reply(400, body=event({"error": error})[6:]))
+
+    found = failure(upstream, kind, streaming)
+
+    assert found.kind is expected
+    assert PRIVATE not in "".join(traceback.format_exception(found)) + repr(vars(found))
+
+
+def test_only_a_rejection_can_blame_the_format(upstream: Upstream) -> None:
+    upstream.reply(Reply(500, body=event({"error": {"param": "response_format"}})[6:]))
+    assert failure(upstream, "openai").kind is Kind.SERVER
 
 
 def test_the_type_also_tells_a_spent_account(upstream: Upstream) -> None:

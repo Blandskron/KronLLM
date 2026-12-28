@@ -126,12 +126,24 @@ Comprobado en el repositorio de cada uno el 2026-12-26. Sin probar todavía cont
 
 Lo que se salga de aquí se rechaza con un error; no se ignora en silencio. Una [prueba](../tests/test_docs.py) comprueba que esta lista es la del código.
 
-**Campos admitidos:** `model`, `messages`, `tools`, `tool_choice`, `parallel_tool_calls`, `stop`, `seed`, `max_completion_tokens`, `max_tokens`, `temperature`, `top_p`, `reasoning_effort`, `stream`, `stream_options`.
+**Campos admitidos:** `model`, `messages`, `tools`, `tool_choice`, `parallel_tool_calls`, `stop`, `seed`, `max_completion_tokens`, `max_tokens`, `temperature`, `top_p`, `reasoning_effort`, `response_format`, `stream`, `stream_options`.
 
-- **Todavía no:** `response_format` ([T1-13](../ROADMAP.md#e1-un-agente-lo-integra)). Tampoco `n`, `user`, `store` ni `metadata`. Si el proyecto los envía, anótalo.
+- **No se admiten** `n`, `user`, `store` ni `metadata`. Si el proyecto los envía, anótalo.
 - **`model` es un alias.** No escribas en el código el nombre real de un modelo.
 - **Las herramientas las ejecuta la aplicación.** KronLLM solo transporta la llamada.
 - **El campo `kronllm`** de un mensaje del asistente se devuelve intacto en el turno siguiente. Si se pierde, la conversación sigue, sin el razonamiento anterior.
+
+### Respuestas en JSON
+
+`response_format` admite `{"type": "json_object"}`, que da un objeto cualquiera, y `{"type": "json_schema", "json_schema": {"name": …, "schema": …}}`, que sigue tu esquema. Con `"strict": true`, OpenAI y Groq lo garantizan o rechazan la petición. KronLLM lo transporta, pero **no comprueba la respuesta**.
+
+- **Di en los mensajes que quieres JSON.** OpenAI rechaza `json_object` si no aparece esa palabra, y Groq pide lo mismo.
+- **Valida lo que llega.** Si `finish_reason` es `length`, el JSON está cortado; si hay `refusal`, no hay JSON.
+- **Si el modelo no puede,** 400 `unsupported_capability`. Prueba `json_object`, simplifica el esquema o pide un alias de otro modelo.
+- **Con Groq,** `json_schema` no va con streaming ni con herramientas. Sin `strict`, puede dar 400 `provider_rejected` si el modelo se aparta del esquema.
+- **Con Ollama,** los modelos que ejecuta en su nube no lo admiten, y KronLLM no los distingue: puede que no avise.
+
+Comprobado en la documentación de [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs), [Groq](https://console.groq.com/docs/structured-outputs) y [Ollama](https://github.com/ollama/ollama/blob/main/docs/capabilities/structured-outputs.mdx) el 2026-12-28. Sin probar con cuentas reales.
 
 ### Rutas y errores
 
@@ -146,7 +158,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `invalid_api_key` | 401 | Revisar `LLM_API_KEY` |
 | `model_not_found` | 404 | Usar un alias de `/v1/models`: ese no existe o la clave no puede usarlo |
 | `unsupported_parameter`, `invalid_request` | 400 | Corregir el campo que dice `param` |
-| `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido |
+| `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido; el mensaje dice qué |
 | `request_too_large`, `unsupported_media_type`, `request_timeout` | 413, 415, 408 | Corregir el envío |
 | `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |
 | `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
@@ -180,7 +192,7 @@ Leído en su código el 2026-12-26. **Ninguno está conectado todavía**; cambia
 
 | Proyecto | Dónde | Qué cambia | Bloqueo |
 |---|---|---|---|
-| **KronLearn** | `backend/kronlearn-shared/kronlearn_shared/ai/` y `deploy/docker-compose.yml` | Solo entorno: `LLM_PROVIDER=openai_compatible`, `LLM_BASE_URL`, `LLM_API_KEY` y `LLM_MODEL` | Su modo JSON envía `response_format`: hoy se rechazaría y saltaría al siguiente proveedor de su cadena |
+| **KronLearn** | `backend/shared/kronlearn_shared/ai/` y `deploy/docker-compose.yml` | Solo entorno: `LLM_PROVIDER=openai_compatible`, `LLM_BASE_URL`, `LLM_API_KEY` y `LLM_MODEL` | Ninguno conocido. Su modo JSON envía `json_object`, que ya se admite ([prueba](../tests/test_server.py)) |
 | **KronDocs** | `RagDocsChat` y `AgentOrchestrator`, en `backend/` | Los dos ya saben usar `openai_compatible`, con `allow_local` para una dirección privada. Falta poder elegirlo | Código: `backend/WorkspaceControl/app/interfaces/api/routes/integrations_routes.py` solo acepta `groq` y `ollama` como proveedor activo |
 | **KronFlow** | `backend/agent/app/infrastructure/llm/groq.py` | Código: la dirección de Groq está fija, y su prueba la comprueba | Costo: su tabla de precios no conoce los alias y daría «desconocido» |
 
