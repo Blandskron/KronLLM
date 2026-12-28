@@ -8,7 +8,7 @@ Consultado el 2026-12-26. Todos listan sus modelos en ``GET …/models`` y se au
 - Ollama: https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from core.net import Request
@@ -25,6 +25,8 @@ class Profile:
     # ``None`` si depende de cada instalación.
     base_url: str | None = None
     needs_credential: bool = False
+    # La etiqueta que añade a un modelo que se pide sin ella.
+    default_tag: str | None = None
 
 
 # Su SDK no conoce ``dimensions``: https://github.com/groq/groq-python (2026-12-27).
@@ -43,7 +45,8 @@ PROFILES: Mapping[str, Profile] = {
     "openai": Profile(Compatible(), "https://api.openai.com/v1", needs_credential=True),
     "groq": Profile(Compatible(GROQ), "https://api.groq.com/openai/v1", needs_credential=True),
     # No mira la credencial, pero un proxy delante puede pedirla.
-    "ollama": Profile(Compatible(OLLAMA)),
+    # https://github.com/ollama/ollama/blob/main/docs/api.md#model-names (2026-12-27).
+    "ollama": Profile(Compatible(OLLAMA), default_tag="latest"),
     "openai-compatible": Profile(Compatible(OTHER)),
 }
 
@@ -63,3 +66,10 @@ def read_models(body: bytes) -> frozenset[str] | None:
         return frozenset(as_text(as_object(model, "data").get("id"), "id") for model in models)
     except Malformed:
         return None
+
+
+def is_listed(kind: str, model: str, models: Collection[str]) -> bool:
+    """Si el modelo está en la lista de su proveedor, que puede nombrarlo con etiqueta."""
+    profile = PROFILES.get(kind)
+    tag = profile.default_tag if profile else None
+    return model in models or (tag is not None and f"{model}:{tag}" in models)

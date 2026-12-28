@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.migrations.executor import MigrationExecutor
 from django.db.models import Q
 from django.utils import timezone
 
@@ -46,15 +47,25 @@ def is_installed() -> bool:
     return Installation.objects.get().completed_at is not None
 
 
+def is_migrated() -> bool:
+    executor = MigrationExecutor(connection)
+    return not executor.migration_plan(executor.loader.graph.leaf_nodes())
+
+
 def prepare() -> None:
     """Tras migrar, asegura la clave maestra. Solo la crea si aún no hay nada que perder."""
     try:
         master_key.load(settings.KRONLLM)
     except MasterKeyMissing:
-        something = is_installed() or catalog.has_credentials()
-        if settings.KRONLLM.master_key_is_external or something:
+        if not may_create_key():
             raise
         master_key.create(settings.KRONLLM)
+
+
+def may_create_key() -> bool:
+    """Solo si aún no hay nada que perder: otra clave escondería que falta la buena."""
+    something = is_installed() or catalog.has_credentials()
+    return not (settings.KRONLLM.master_key_is_external or something)
 
 
 def rotate_master_key() -> bool:

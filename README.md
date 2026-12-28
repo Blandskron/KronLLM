@@ -2,7 +2,7 @@
 
 **Una sola puerta a los modelos de lenguaje para todos tus proyectos.** Open source, en tu propio servidor. Tu aplicación habla con KronLLM, y tú decides qué modelo responde: OpenAI, Groq, Ollama en tu equipo o cualquiera compatible.
 
-> **En construcción: todavía no se puede usar.** El servidor ya funciona en este repositorio, pero falta la orden para registrar un proveedor, que es la siguiente tarea. La [imagen `0.0.0`](https://hub.docker.com/r/blandskron/kronllm) es una muestra que solo responde a `--version` y `--help`. La primera versión útil será la [0.1](ROADMAP.md#e1-un-agente-lo-integra).
+> **En construcción.** Ya funciona [desde este repositorio](docs/integrar.md#1-poner-en-marcha-kronllm), para probarlo en tu equipo, y solo se ha comprobado con proveedores simulados. La [imagen `0.0.0`](https://hub.docker.com/r/blandskron/kronllm) es una muestra que solo responde a `--version` y `--help`. La primera versión útil será la [0.1](ROADMAP.md#e1-un-agente-lo-integra).
 
 ## La idea
 
@@ -17,7 +17,7 @@ flowchart LR
   K --> L[Ollama, vLLM, LM Studio…]
 ```
 
-Funcionará con el SDK de OpenAI de cualquier lenguaje, cambiando tres valores:
+Funciona con el SDK de OpenAI para Python, y está pensado para el de cualquier lenguaje, cambiando tres valores:
 
 ```python
 client = OpenAI(base_url="http://localhost:8070/v1", api_key="kllm_…")
@@ -28,7 +28,8 @@ client.chat.completions.create(model="asistente", messages=[{"role": "user", "co
 
 ## Qué puedes hacer hoy
 
-**Dejar tu proyecto preparado.** Con el [manual](docs/integrar.md), un agente reúne tus llamadas a modelos en tres variables y las prueba con Ollama o tu proveedor actual. Pasar después a KronLLM será cambiar sus valores.
+- **Probarlo en tu equipo,** desde este repositorio y sin programar: un archivo dice qué proveedores y modelos usas, y unas pocas órdenes lo ponen en marcha.
+- **Dejar tu proyecto preparado.** Con el [manual](docs/integrar.md), un agente reúne tus llamadas a modelos en tres variables. Pasar a KronLLM es cambiar sus valores.
 
 ## Por qué
 

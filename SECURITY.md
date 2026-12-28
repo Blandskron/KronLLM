@@ -76,7 +76,7 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 | A-21 | Un proyecto rebaja la protección de su organización | Mínimos que solo se endurecen | 0.4 |
 | A-22 | Dejar sin servicio a otros abriendo un corte a propósito | Un corte común exige fallos de varias claves ([cortes](docs/arquitectura.md#cortes)) | 0.3 |
 | A-23 | Una respuesta que saca datos por una dirección o una imagen | Dominios permitidos en la salida. Hasta entonces, la aplicación no debe cargar direcciones de un modelo | 1.x |
-| A-25 | Un agente que integra KronLLM filtra una clave en su respuesta, en el registro o en el repositorio | `keys create` escribe solo la clave, para redirigirla a un archivo (**hecho**, [prueba](tests/test_keys.py)); `kronllm.toml` nunca contiene credenciales; el [manual](docs/integrar.md#3-reglas) lo prohíbe y lo comprueba al final | 0.1 |
+| A-25 | Un agente que integra KronLLM filtra una clave en su respuesta, en el registro o en el repositorio | `keys create` escribe solo la clave, para redirigirla a un archivo (**hecho**, [prueba](tests/test_keys.py)); `kronllm.toml` dice dónde está cada credencial, rechaza la que se escriba dentro y no la repite en el error (**hecho**, [prueba](tests/test_declared.py)); el [manual](docs/integrar.md#4-reglas) lo prohíbe y lo comprueba al final | 0.1 |
 
 ### Pruebas que debe haber
 

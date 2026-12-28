@@ -112,7 +112,11 @@ No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en
 
 ### Alta de un proveedor
 
-Hoy son servicios ([código](../catalog/services.py), [pruebas](../tests/test_catalog.py)); la orden que los usa es `kronllm apply`, en T1-14.
+`kronllm apply` crea o cambia lo que dice `kronllm.toml` ([archivo](../catalog/declared.py), [servicios](../catalog/services.py), [pruebas](../tests/test_declared.py), [ADR-24](decisiones.md#adr-24)). El formato está en [integrar](integrar.md#1-poner-en-marcha-kronllm).
+
+- **Todo o nada:** con un error, nada cambia. Repetirlo tampoco cambia nada, ni siquiera vuelve a cifrar la credencial.
+- **Lo que el archivo no nombra se queda** y `apply` lo dice. Sin `credential_file`, se conserva la credencial guardada.
+- **Un servidor en marcha lo nota solo,** en unos segundos.
 
 | Tipo | Dirección | Credencial |
 |---|---|---|
@@ -135,6 +139,23 @@ Hoy son servicios ([código](../catalog/services.py), [pruebas](../tests/test_ca
 | `unavailable` | Responde con un error, limita las peticiones o no termina |
 
 Un compatible que no tenga `/models` da `address` aunque funcione.
+
+### Diagnóstico
+
+`kronllm doctor` dice qué impide que una aplicación reciba respuesta ([código](../installation/doctor.py), [pruebas](../tests/test_declared.py)). Mira lo guardado, no `kronllm.toml`, y prueba la conexión con cada proveedor. No comprueba que `kronllm serve` esté en marcha. Termina con 1 si algo falla; un aviso no cuenta como fallo.
+
+Con `--json` escribe `{"ok": …, "checks": […]}`. Cada elemento lleva `check`, `name`, `status` (`ok`, `warning` o `error`), `code`, `detail` y `fix`, que es cómo arreglarlo:
+
+| `check` | `code`, además de `ok` |
+|---|---|
+| `configuration` | `invalid`. Solo aparece si falla |
+| `database` | `unreachable`, `not_migrated` |
+| `master_key` | `missing`, `invalid` |
+| `provider` | `credential`, `address`, `unreachable`, `unavailable`, de la tabla anterior, y `credential_unreadable` |
+| `alias` | `none`; como aviso, `model_not_listed` y `not_checked`, si falla su proveedor |
+| `key` | `none` |
+
+Si falla uno de los tres primeros, se detiene ahí: lo demás no se puede saber.
 
 ### Claves de API
 
@@ -199,7 +220,7 @@ sequenceDiagram
 | `/api/v1/…` | Administrar por programa | 0.4 |
 | `/metrics` | Operación, protegido | 0.5 |
 
-Los campos que admite el chat están en [integrar](integrar.md#2-ceñirse-al-contrato).
+Los campos que admite el chat están en [integrar](integrar.md#3-ceñirse-al-contrato).
 
 - **`model`** es siempre un alias permitido. Nunca una URL ni una credencial.
 - **Errores** con la forma de OpenAI y códigos propios estables. Están en [integrar](integrar.md#rutas-y-errores). El texto original del proveedor no se reenvía: puede llevar datos de la cuenta.

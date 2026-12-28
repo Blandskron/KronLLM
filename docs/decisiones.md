@@ -181,6 +181,8 @@ Por qué KronLLM es como es. Una decisión sin código todavía se puede cambiar
 - **Porque** quien integra KronLLM suele ser un agente, y un asistente en el navegador lo deja parado. Una persona también gana: el archivo se revisa y se guarda con el proyecto.
 - **Cómo:** `kronllm.toml` declara proveedores y alias; `kronllm apply` lo aplica, y repetirlo no cambia nada. `kronllm keys create` escribe la clave, y solo la clave, para guardarla sin enseñarla.
 - **El archivo nunca contiene una credencial,** solo la ruta donde está. Así puede ir al repositorio.
+- **Todo o nada,** en una transacción. Lo que el archivo no nombra no se borra: `apply` lo dice, porque un alias olvidado sigue respondiendo.
+- **`apply` no llama al proveedor;** lo hace `kronllm doctor`, que solo pide la lista de modelos. Así se puede instalar sin red.
 - **Quién puede:** quien ejecuta órdenes en el servidor, como en `create-owner`. No hace falta propietario hasta que exista la consola.
 - **Sin propietario también hay algo que perder:** `migrate` no repone una clave maestra perdida si ya hay credenciales ([prueba](../tests/test_catalog.py)).
 - **TOML** porque lo lee la biblioteca estándar de Python; YAML añadiría una dependencia.

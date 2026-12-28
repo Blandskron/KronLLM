@@ -673,32 +673,63 @@ def test_no_secret_nor_content_is_written_down(
 # --- La orden
 
 
-def kronllm(folder: Path, *arguments: str) -> list[str]:
+def kronllm(*arguments: str) -> list[str]:
     code = "import sys; from config.cli import main; sys.exit(main(sys.argv[1:]))"
     return [sys.executable, "-c", code, *arguments]
 
 
-def test_the_order_serves_a_new_instance(tmp_path: Path) -> None:
-    """En otro proceso, como lo hará quien lo instale."""
+def test_from_an_empty_folder_to_an_answer(tmp_path: Path, upstream: Upstream) -> None:
+    """Cada orden en su proceso, como lo hará quien lo instale. **El proveedor es simulado.**"""
+    data = tmp_path / "datos"
+    data.mkdir()
+    (tmp_path / "clave-del-proveedor").write_text(CREDENTIAL, encoding="utf-8")
+    file = tmp_path / "kronllm.toml"
+    file.write_text(
+        f"""
+        [providers.nube]
+        kind = "openai-compatible"
+        base_url = "{upstream.url}/v1"
+        credential_file = "clave-del-proveedor"
+
+        [aliases.asistente]
+        provider = "nube"
+        model = "modelo-real"
+        """,
+        encoding="utf-8",
+    )
     environment = {k: v for k, v in os.environ.items() if k[:8] != "KRONLLM_"}
-    environment |= {"KRONLLM_DATA_DIR": str(tmp_path), "PYTHONUTF8": "1"}
+    environment |= {"KRONLLM_DATA_DIR": str(data), "PYTHONUTF8": "1"}
+    environment["KRONLLM_PRIVATE_PROVIDERS"] = f"127.0.0.1:{upstream.port}"
     environment["DJANGO_SETTINGS_MODULE"] = "config.settings"
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
     options: dict[str, Any] = {"env": environment, "cwd": Path(__file__).parent.parent}
+    written = []
 
     def run(*arguments: str) -> subprocess.CompletedProcess[str]:
-        command = kronllm(tmp_path, *arguments)
-        return subprocess.run(command, capture_output=True, encoding="utf-8", timeout=60, **options)
+        done = subprocess.run(
+            kronllm(*arguments), capture_output=True, encoding="utf-8", timeout=60, **options
+        )
+        written.append(done.stdout + done.stderr)
+        return done
 
     early = run("serve", "--port", str(port))
     assert early.returncode == 1
     assert "kronllm migrate" in early.stderr
     assert run("migrate").returncode == 0
+    applied = run("apply", "--file", str(file))
+    assert (applied.returncode, applied.stdout.splitlines()) == (
+        0,
+        ["proveedor nube: creado", "alias asistente: creado"],
+    ), applied.stderr
     key = run("keys", "create", "app").stdout.strip()
+    models = json.dumps({"object": "list", "data": [{"id": "modelo-real"}]}).encode()
+    upstream.reply(Reply(body=models), chat("Hola"))
+    examined = run("doctor", "--json")
+    assert (examined.returncode, json.loads(examined.stdout)["ok"]) == (0, True)
 
     server = subprocess.Popen(
-        kronllm(tmp_path, "serve", "--port", str(port)),
+        kronllm("serve", "--port", str(port)),
         stderr=subprocess.PIPE,
         encoding="utf-8",
         **options,
@@ -714,12 +745,16 @@ def test_the_order_serves_a_new_instance(tmp_path: Path) -> None:
             except ConnectionRefusedError:
                 assert time.monotonic() < deadline
                 time.sleep(0.05)
-        assert (answer.status, answer.json()) == (200, {"object": "list", "data": []})
+        assert [model["id"] for model in answer.json()["data"]] == ["asistente"]
         assert "server" not in answer.headers
+        assert client.ask().json()["choices"][0]["message"]["content"] == "Hola"
+        assert upstream.requests[-1].headers["authorization"] == f"Bearer {CREDENTIAL}"
+        assert upstream.requests[-1].json()["model"] == "modelo-real"
     finally:
         server.terminate()
         _, rest = server.communicate(timeout=20)
     assert rest == ""
+    assert CREDENTIAL not in "".join(written)
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "x", "-1"])
