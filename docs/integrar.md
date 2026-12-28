@@ -2,7 +2,7 @@
 
 Manual para el agente, o la persona, que conecta **otro** proyecto a KronLLM. Para cambiar KronLLM, lee [AGENTS.md](../AGENTS.md).
 
-> **Hoy solo se puede hacer la mitad.** El servidor existe en el repositorio, pero todavía no hay una orden para registrar un proveedor, y la imagen publicada, `0.0.0`, que también es `latest`, solo responde a `--version` y `--help`. Puedes dejar el proyecto [preparado](#1-preparar-el-proyecto) y funcionando contra un proveedor compatible. Conectarlo a KronLLM será cambiar tres valores cuando salga la [0.1](../ROADMAP.md#e1-un-agente-lo-integra). No le digas al usuario que KronLLM está en marcha.
+> **Hoy funciona desde el repositorio, no desde la imagen publicada.** La `0.0.0`, que también es `latest`, solo responde a `--version` y `--help`. Con el código clonado puedes [ponerlo en marcha](#1-poner-en-marcha-kronllm) para desarrollar. Se ha probado con proveedores **simulados**, todavía con ninguno real: díselo al usuario, y no lo uses en producción antes de la [0.1](../ROADMAP.md#e1-un-agente-lo-integra).
 
 ## 0. Comprobar qué hay
 
@@ -12,10 +12,63 @@ docker run --rm blandskron/kronllm:latest --version
 
 | Responde | Qué hacer |
 |---|---|
-| `kronllm 0.0.0` | Haz el paso 1 contra Ollama o el proveedor que ya use el proyecto, y dile al usuario qué falta |
+| `kronllm 0.0.0` | Usa el repositorio, como dice el paso 1. Si no puedes clonarlo, haz solo el paso 2, contra Ollama o el proveedor que ya use el proyecto |
 | `0.1.0` o posterior | Este manual se ha quedado antiguo: usa el de esa versión |
 
-## 1. Preparar el proyecto
+## 1. Poner en marcha KronLLM
+
+Hacen falta [uv](https://docs.astral.sh/uv/), el repositorio clonado y una carpeta vacía para los datos, fuera del proyecto. Ejecuta todo desde la carpeta de KronLLM.
+
+**Escribe `kronllm.toml`** con los proveedores y los alias. Un alias es el nombre que usará la aplicación como modelo:
+
+```toml
+[providers.nube]
+kind = "groq"
+credential_file = "C:/secretos/groq"   # el archivo que contiene la clave, nunca la clave
+
+[providers.casa]
+kind = "ollama"
+base_url = "http://localhost:11434/v1"
+
+[aliases.asistente]
+provider = "casa"
+model = "llama3.2"
+```
+
+| Campo | Qué es |
+|---|---|
+| `kind` | `openai`, `groq`, `ollama` u `openai-compatible` |
+| `base_url` | Obligatoria en los dos últimos. Suele acabar en `/v1` |
+| `credential_file` | Obligatorio en los dos primeros. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
+| `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
+
+- **La clave la guarda el usuario en ese archivo,** fuera del repositorio. No se la pidas en la conversación.
+- Las rutas van con `/`, también en Windows. Un nombre con punto va entre comillas: `[aliases."gpt-4.1"]`.
+- Lo que esté en tu equipo o en tu red, como Ollama, se autoriza con `KRONLLM_PRIVATE_PROVIDERS`.
+
+**Define el entorno.** En PowerShell, `$env:KRONLLM_DATA_DIR = "C:/kronllm"`:
+
+```bash
+export KRONLLM_DATA_DIR=/ruta/absoluta/a/la/carpeta
+export KRONLLM_PRIVATE_PROVIDERS=localhost:11434
+```
+
+**Ejecuta,** en este orden:
+
+```bash
+uv run kronllm migrate                          # prepara la base de datos y la clave maestra
+uv run kronllm apply --file ruta/kronllm.toml   # sin --file, el de la carpeta actual
+uv run kronllm keys create app > ruta/clave     # escribe la clave, y solo la clave
+uv run kronllm doctor --json                    # qué falla y cómo arreglarlo
+uv run kronllm serve                            # atiende en http://127.0.0.1:8070/v1
+```
+
+- **Si algo falla, ejecuta `doctor`** y haz lo que diga `fix`. `"ok": true` significa que una aplicación con clave puede recibir respuesta en cuanto `serve` esté en marcha. [Todos los códigos](arquitectura.md#diagnóstico).
+- **Para cambiar algo,** edita el archivo y repite `apply`. No hay que reiniciar. Repetirlo sin cambios no hace nada.
+- **Quitar algo del archivo no lo borra:** `apply` avisa de lo que sigue registrado.
+- La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii ruta/clave`.
+
+## 2. Preparar el proyecto
 
 El objetivo: **una sola dirección, una clave y un nombre de modelo, leídos del entorno.** Sirve hoy y no ata el proyecto a KronLLM.
 
@@ -37,7 +90,7 @@ git grep -nIiE "openai|anthropic|groq|gemini|ollama|chat/completions|/v1/embeddi
 
 **Define** las tres variables. Si el proyecto ya tiene las suyas, respeta sus nombres:
 
-| Variable | Hoy, con Ollama | Con KronLLM |
+| Variable | Directo a Ollama | Con KronLLM |
 |---|---|---|
 | `LLM_BASE_URL` | `http://localhost:11434/v1` | `http://localhost:8070/v1`, o `http://kronllm:8070/v1` desde otro contenedor |
 | `LLM_API_KEY` | Cualquier texto: Ollama no la mira | `kllm_…` |
@@ -69,7 +122,7 @@ Comprobado en el repositorio de cada uno el 2026-12-26. Sin probar todavía cont
 
 **Go exige HTTPS** salvo en `localhost`, y ahí pide `option.WithUnsafeAllowHTTP()`. Entre contenedores, `http://kronllm:8070` no le vale: hace falta un proxy con TLS.
 
-## 2. Ceñirse al contrato
+## 3. Ceñirse al contrato
 
 Lo que se salga de aquí se rechaza con un error; no se ignora en silencio. Una [prueba](../tests/test_docs.py) comprueba que esta lista es la del código.
 
@@ -105,7 +158,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 - **`x-should-retry: false`** acompaña a lo que no conviene repetir. El SDK de Python lo respeta; si llamas por HTTP, respétalo tú.
 - **`x-kronllm-dropped-params`** dice qué se omitió porque ese modelo no lo admite.
 
-## 3. Reglas
+## 4. Reglas
 
 1. **La clave vive en el servidor.** Nunca en el navegador, en una app móvil, en el repositorio ni en tu respuesta al usuario.
 2. Pon las variables en `.env.example` **sin valores**, y comprueba que `.env` está en `.gitignore`.
@@ -113,7 +166,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 4. **Deja vuelta atrás:** el camino anterior debe volver cambiando variables, sin tocar código.
 5. No borres las pruebas ni el modo sin modelo que ya tenga el proyecto.
 
-## 4. Dar por terminado
+## 5. Dar por terminado
 
 - [ ] Una llamada real devuelve texto. Si usa streaming, los trozos llegan de uno en uno.
 - [ ] Con una clave incorrecta, la aplicación da un error claro y no se cuelga.

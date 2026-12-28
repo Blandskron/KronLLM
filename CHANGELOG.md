@@ -5,10 +5,12 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 ## Sin publicar
 
 - [Manual de integración](docs/integrar.md) para agentes y personas. Hoy sirve para dejar un proyecto preparado.
-- `kronllm serve`: `/v1/models`, chat y embeddings como la API de OpenAI, con streaming, límites de tamaño y de tiempo, y errores con código propio. Falta la orden para registrar proveedores, y la imagen publicada todavía no lo trae.
+- `kronllm serve`: `/v1/models`, chat y embeddings como la API de OpenAI, con streaming, límites de tamaño y de tiempo, y errores con código propio. La imagen publicada todavía no lo trae.
 - Configuración por entorno, clave maestra y cifrado de lo guardado.
 - Salida de red protegida y `KRONLLM_PRIVATE_PROVIDERS`, para autorizar modelos en la red propia.
-- Proveedores, credenciales cifradas y alias, con prueba de conexión, como servicios: la orden para darlos de alta llegará con `kronllm apply`.
+- `kronllm apply` crea o cambia los proveedores y alias que dice `kronllm.toml`, todo o nada. Repetirlo no cambia nada, y el archivo señala dónde está cada credencial, sin contenerla.
+- `kronllm doctor` dice qué falla y cómo arreglarlo; con `--json`, para un programa.
+- Proveedores, credenciales cifradas y alias, con prueba de conexión.
 - Claves de API con `kronllm keys create`, `list` y `revoke`: limitadas a unos alias, con caducidad y revocables.
 - Envío de chat, herramientas y embeddings a OpenAI, Groq, Ollama y compatibles, con y sin streaming, probado con un servidor simulado. Lo que un proveedor ignoraría se rechaza antes de enviarlo.
 - `kronllm rotate-master-key` cambia la clave maestra y vuelve a cifrar las credenciales.

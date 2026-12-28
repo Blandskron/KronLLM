@@ -107,7 +107,7 @@ def save_provider(
             raise CatalogError(f"un proveedor «{kind}» necesita credencial")
         provider.kind, provider.base_url = kind, url
         provider.save()
-        if credential is not None:
+        if credential is not None and not _holds(provider, credential):
             sealed = cipher().seal(credential, place(provider))
             Credential.objects.in_organization(organization).update_or_create(
                 provider=provider, defaults={"organization": organization, "sealed": sealed}
@@ -153,6 +153,16 @@ def find_provider(organization: Organization, name: str) -> Provider:
 def _credentials(provider: Provider) -> QuerySet[Credential]:
     organization = provider.organization
     return Credential.objects.in_organization(organization).filter(provider_id=provider.pk)
+
+
+def _holds(provider: Provider, credential: Secret[str]) -> bool:
+    """Si ya la guarda para esa dirección. Cifrarla otra vez cambiaría la fila sin cambiar nada."""
+    if (row := _credentials(provider).first()) is None:
+        return False
+    try:
+        return cipher().open(row.sealed, place(provider)).reveal() == credential.reveal()
+    except CannotOpen:
+        return False
 
 
 def cipher() -> Cipher:

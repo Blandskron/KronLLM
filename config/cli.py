@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from access.models import ApiKey
+    from core.settings import ConfigurationError
+    from installation.report import Check
 
 
 class Mistake(Exception):
@@ -92,6 +94,40 @@ def _rotate_master_key() -> None:
         print("Las credenciales usan la primera clave del archivo. Ya puedes quitar las demás.")
 
 
+def _apply(file: Path) -> None:
+    from catalog.declared import Change, apply, read
+    from tenancy.services import default_organization
+
+    for done in apply(default_organization(), read(file)):
+        # Lo que el archivo no nombra no es el resultado de la orden: va aparte.
+        where = sys.stderr if done.change == Change.UNDECLARED else sys.stdout
+        print(f"{done.kind} {done.name}: {done.change}", file=where)
+
+
+def _doctor(*, as_json: bool) -> int:
+    from installation.doctor import examine
+
+    return _tell(examine(), as_json=as_json)
+
+
+def _tell(checks: Sequence[Check], *, as_json: bool) -> int:
+    from installation import report
+
+    print(report.as_json(checks) if as_json else report.as_text(checks))
+    return 0 if report.passed(checks) else 1
+
+
+def _not_configured(error: ConfigurationError) -> Check:
+    """Django no arranca: ``doctor`` debe decirlo igual."""
+    from core.master_key import MasterKeyError
+    from installation.report import Check, Status, broken_key
+
+    if isinstance(error, MasterKeyError):
+        return broken_key(str(error))
+    fix = "corrige esa variable de entorno; están en docs/arquitectura.md"
+    return Check("configuration", Status.ERROR, "invalid", str(error), fix)
+
+
 def _create_key(name: str, aliases: list[str] | None, days: int | None) -> None:
     from access.keys import create_key
     from catalog.services import check_aliases
@@ -138,16 +174,15 @@ def _revoke_key(identifier: str) -> None:
 def _serve(host: str, port: int) -> None:
     import uvicorn
     from django.conf import settings
-    from django.db import connection, connections
-    from django.db.migrations.executor import MigrationExecutor
+    from django.db import connections
 
     from config.server import listen
     from core import master_key
     from gateway.app import create_app
+    from installation.services import is_migrated
 
     # Todo lo que falle, mejor antes de abrir el puerto que en la primera petición.
-    executor = MigrationExecutor(connection)
-    if executor.migration_plan(executor.loader.graph.leaf_nodes()):
+    if not is_migrated():
         raise Mistake("la base de datos no está al día: ejecuta «kronllm migrate»")
     master_key.load(settings.KRONLLM)
     connections.close_all()
@@ -191,6 +226,13 @@ def _parser() -> argparse.ArgumentParser:
     recover.add_argument("--email", help="hace falta si hay varios")
     password(recover)
     order("rotate-master-key", "Cambia la clave maestra y vuelve a cifrar las credenciales.")
+    text = "Crea o cambia los proveedores y alias que dice kronllm.toml. No borra nada."
+    apply = order("apply", text)
+    text = "kronllm.toml de esta carpeta, si no se dice"
+    apply.add_argument("--file", type=Path, default="kronllm.toml", metavar="ARCHIVO", help=text)
+    text = "Dice qué falla y cómo arreglarlo. Pide a cada proveedor su lista de modelos; no gasta."
+    doctor = order("doctor", text)
+    doctor.add_argument("--json", action="store_true", help="para que lo lea un programa")
     serve = order("serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI.")
     # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
     serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
@@ -211,7 +253,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run(options: argparse.Namespace) -> None:
+def _run(options: argparse.Namespace) -> int:
     match options.order:
         case "migrate":
             _migrate()
@@ -223,6 +265,10 @@ def _run(options: argparse.Namespace) -> None:
             _recover_owner(options.email, options.password_file)
         case "rotate-master-key":
             _rotate_master_key()
+        case "apply":
+            _apply(options.file)
+        case "doctor":
+            return _doctor(as_json=options.json)
         case "serve":
             _serve(options.host, options.port)
         case "keys":
@@ -233,6 +279,7 @@ def _run(options: argparse.Namespace) -> None:
                     _list_keys()
                 case "revoke":
                     _revoke_key(options.identifier)
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -253,6 +300,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         django.setup()
     except ConfigurationError as error:
+        if options.order == "doctor":
+            return _tell([_not_configured(error)], as_json=options.json)
         return _fail(str(error))
 
     from django.core.exceptions import ValidationError
@@ -263,7 +312,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from installation.services import InstallationError
 
     try:
-        _run(options)
+        return _run(options)
     except (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError) as error:
         return _fail(str(error))
     except ValidationError as error:
@@ -271,7 +320,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OperationalError, ProgrammingError:
         # Sin el mensaje original: puede llevar el servidor y el usuario de la base.
         return _fail("la base de datos no responde o le falta «kronllm migrate»")
-    return 0
 
 
 def _fail(message: str) -> int:
