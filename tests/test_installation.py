@@ -1,4 +1,4 @@
-"""T1-03: nace un propietario y solo uno (docs/seguridad.md, A-13)."""
+"""T1-03: nace un propietario y solo uno (SECURITY.md, A-13)."""
 
 import os
 import re

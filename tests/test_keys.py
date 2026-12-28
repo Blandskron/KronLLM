@@ -1,4 +1,4 @@
-"""T1-07: claves de API (docs/seguridad.md, A-03, A-07, A-08 y A-25)."""
+"""T1-07: claves de API (SECURITY.md, A-03, A-07, A-08 y A-25)."""
 
 import logging
 import re

@@ -46,9 +46,9 @@ No es un framework de agentes ni un RAG.
 |---|---|
 | Conectar tu proyecto, tú o tu agente | [Integrar](docs/integrar.md) |
 | Saber qué falta y en qué orden | [Roadmap](ROADMAP.md) |
-| Cambiar KronLLM | [AGENTS](AGENTS.md) y [CONTRIBUTING](CONTRIBUTING.md) |
+| Cambiar KronLLM | [AGENTS](AGENTS.md) |
 | Entenderlo por dentro | [Arquitectura](docs/arquitectura.md) y [decisiones](docs/decisiones.md) |
-| Saber qué protege y avisar de un fallo | [Modelo de amenazas](docs/seguridad.md) y [SECURITY](SECURITY.md) |
+| Saber qué protege y avisar de un fallo | [Seguridad](SECURITY.md) |
 
 ## Licencia
 

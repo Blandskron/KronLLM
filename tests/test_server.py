@@ -1,4 +1,4 @@
-"""T1-08: el servidor (docs/seguridad.md, A-02, A-03, A-05, A-06, A-08, A-09 y A-17).
+"""T1-08: el servidor (SECURITY.md, A-02, A-03, A-05, A-06, A-08, A-09 y A-17).
 
 El servidor es el de verdad, en un puerto local. **El proveedor es simulado.**
 """

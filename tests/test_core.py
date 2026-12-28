@@ -1,4 +1,4 @@
-"""T1-01: configuración, clave maestra y cifrado (docs/seguridad.md, A-01 y A-02)."""
+"""T1-01: configuración, clave maestra y cifrado (SECURITY.md, A-01 y A-02)."""
 
 import base64
 import copy
