@@ -5,6 +5,7 @@ Los errores dicen **dónde** está el problema, nunca qué valor había: ese val
 
 import json
 import math
+import re
 
 type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 type Object = dict[str, Json]
@@ -32,10 +33,22 @@ def _no_constant(_: str) -> Json:
     raise ValueError
 
 
-def loads(text: str | bytes, where: str) -> Json:
-    """JSON estricto: sin ``NaN``, infinitos ni anidamiento capaz de agotar la pila."""
+def _unique(pairs: list[tuple[str, Json]]) -> Object:
+    if len(found := dict(pairs)) != len(pairs):
+        raise ValueError
+    return found
+
+
+def loads(text: str | bytes, where: str, *, unique: bool = False) -> Json:
+    """JSON estricto: sin ``NaN``, infinitos ni anidamiento capaz de agotar la pila.
+
+    Con ``unique`` tampoco admite claves repetidas, que cada lector resuelve a su manera (A-06).
+    """
+    hook = _unique if unique else None
     try:
-        value: Json = json.loads(text, parse_float=_finite, parse_constant=_no_constant)
+        value: Json = json.loads(
+            text, parse_float=_finite, parse_constant=_no_constant, object_pairs_hook=hook
+        )
     except ValueError, RecursionError:
         # «from None»: el error original contiene el texto que no se pudo leer.
         raise Malformed(where, "JSON válido") from None
@@ -49,6 +62,17 @@ def dumps(value: Json) -> str:
 def wire(value: Json) -> bytes:
     """Para enviar. Escapa lo que no es ASCII: un sustituto suelto rompería UTF-8."""
     return json.dumps(value, allow_nan=False, separators=(",", ":")).encode("ascii")
+
+
+NAME = re.compile(r"[A-Za-z_]{1,40}")
+
+
+def label(value: Json) -> str:
+    """Un nombre escrito por un tercero, apto para un error, una cabecera o un registro.
+
+    Solo letras y guiones bajos: así son los campos y códigos conocidos, y casi ninguna clave.
+    """
+    return value if isinstance(value, str) and NAME.fullmatch(value) else "desconocido"
 
 
 def as_object(value: Json, where: str) -> Object:

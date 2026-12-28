@@ -7,6 +7,7 @@ las llamadas reales.
 """
 
 import json
+import ssl
 import sys
 import threading
 from collections import deque
@@ -41,6 +42,7 @@ class Request:
     path: str
     headers: Mapping[str, str]
     body: bytes
+    port: int = 0  # de quien llama: el mismo si se reutiliza la conexión
 
     def json(self) -> Any:
         return json.loads(self.body)
@@ -65,7 +67,47 @@ def chat(text: str = "Hola, mundo") -> Reply:
     return Reply(body=_json({**done, "choices": [choice], "usage": USAGE}))
 
 
-def _delta(delta: dict[str, str], finish: str | None = None) -> bytes:
+CALLS = [("call_1", "get_weather", '{"location":"París"}'), ("call_2", "get_time", "{}")]
+
+
+def _called(name: str, arguments: str) -> dict[str, str]:
+    return {"name": name, "arguments": arguments}
+
+
+def tool_calls() -> Reply:
+    """Dos llamadas a herramientas, sin streaming."""
+    calls = [
+        {"id": id, "type": "function", "function": _called(name, arguments)}
+        for id, name, arguments in CALLS
+    ]
+    message = {"role": "assistant", "content": None, "tool_calls": calls}
+    choice = {"index": 0, "message": message, "finish_reason": "tool_calls"}
+    done = {"id": "sim-1", "object": "chat.completion", "created": 0, "model": "simulado"}
+    return Reply(body=_json({**done, "choices": [choice], "usage": USAGE}))
+
+
+def tool_calls_stream() -> Reply:
+    """Las mismas, con los argumentos partidos."""
+    parts = []
+    for index, (id, name, arguments) in enumerate(CALLS):
+        opened = {"index": index, "id": id, "type": "function", "function": _called(name, "")}
+        parts.append(_delta({"tool_calls": [opened]}))
+        for piece in (arguments[:1], arguments[1:]):
+            grown = {"index": index, "function": {"arguments": piece}}
+            parts.append(_delta({"tool_calls": [grown]}))
+    usage = event({"id": "sim-1", "object": "chat.completion.chunk", "choices": [], "usage": USAGE})
+    ended = [_delta({}, "tool_calls"), usage, b"data: [DONE]\n\n"]
+    return Reply(headers=SSE, chunks=[*parts, *ended])
+
+
+def embeddings(*vectors: object) -> Reply:
+    """Un vector por texto: una lista de números o su base64."""
+    data = [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)]
+    usage = {"prompt_tokens": 7, "total_tokens": 7}
+    return Reply(body=_json({"object": "list", "model": "simulado", "data": data, "usage": usage}))
+
+
+def _delta(delta: Mapping[str, object], finish: str | None = None) -> bytes:
     base = {"id": "sim-1", "object": "chat.completion.chunk", "created": 0, "model": "simulado"}
     return event({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
 
@@ -110,8 +152,9 @@ UNPREPARED = error(500, "sin_respuesta_preparada")
 class Upstream:
     """Lo que ve la prueba: respuestas por preparar y peticiones recibidas."""
 
-    def __init__(self, port: int) -> None:
-        self.url = f"http://127.0.0.1:{port}"
+    def __init__(self, port: int, scheme: str = "http") -> None:
+        self.port = port
+        self.url = f"{scheme}://127.0.0.1:{port}"
         self.requests: list[Request] = []
         self.disconnected = threading.Event()  # quien leía se fue antes del final
         self.closing = threading.Event()
@@ -149,6 +192,8 @@ class _Server(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Sin esto, Windows retiene 0,2 s lo que se escribe en dos veces.
+    disable_nagle_algorithm = True
     server: _Server
 
     def log_message(self, format: str, *args: object) -> None:
@@ -158,7 +203,9 @@ class _Handler(BaseHTTPRequestHandler):
         upstream = self.server.upstream
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         headers = {name.lower(): value for name, value in self.headers.items()}
-        reply = upstream.receive(Request(self.command, self.path, headers, body))
+        reply = upstream.receive(
+            Request(self.command, self.path, headers, body, self.client_address[1])
+        )
         try:
             self._send(reply, upstream.closing)
         except ConnectionError:
@@ -193,9 +240,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def running() -> Iterator[Upstream]:
+def running(tls: ssl.SSLContext | None = None) -> Iterator[Upstream]:
     with _Server(("127.0.0.1", 0), _Handler) as server:
-        server.upstream = upstream = Upstream(server.server_address[1])
+        if tls:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        scheme = "https" if tls else "http"
+        server.upstream = upstream = Upstream(server.server_address[1], scheme)
         thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         thread.start()
         try:

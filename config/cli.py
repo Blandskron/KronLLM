@@ -1,13 +1,409 @@
-"""La orden ``kronllm``. Todavía solo dice su versión: el servidor llega en la etapa E1."""
+"""La orden ``kronllm``: preparar la instancia, administrarla y atender peticiones."""
 
 import argparse
+import getpass
+import os
+import sys
 from collections.abc import Sequence
+from contextlib import suppress
+from datetime import timedelta
 from importlib.metadata import version
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from access.models import ApiKey
+    from core.settings import ConfigurationError
+    from installation.report import Check
+    from usage.models import RequestRecord
+
+
+class Mistake(Exception):
+    """Algo que debe corregir quien escribe la orden."""
+
+
+def _password(file: Path | None) -> str:
+    """Nunca como argumento: quedaría en el historial y en la lista de procesos."""
+    if file is not None:
+        try:
+            return file.read_text(encoding="utf-8").rstrip("\r\n")
+        except OSError, UnicodeDecodeError:
+            raise Mistake("no se puede leer el archivo de --password-file") from None
+    if not sys.stdin.isatty():
+        raise Mistake("no hay terminal: usa --password-file, o «docker run -it»")
+    password = getpass.getpass("Contraseña: ")
+    if password != getpass.getpass("Repítela: "):
+        raise Mistake("las contraseñas no coinciden")
+    return password
+
+
+def _migrate() -> None:
+    from django.core.management import call_command
+
+    from installation import services
+
+    call_command("migrate", interactive=False, verbosity=0)
+    services.prepare()
+    print("Base de datos al día.")
+    if not services.is_installed():
+        print("Falta el propietario: «kronllm create-owner» o «kronllm setup-code».")
+
+
+def _setup_code() -> None:
+    from installation.services import CODE_LIFETIME, issue_code
+
+    code, _ = issue_code()
+    # Solo el código va a la salida estándar. No se puede volver a enseñar.
+    print(code)
+    minutes = int(CODE_LIFETIME.total_seconds() // 60)
+    print(f"Sirve una vez, caduca en {minutes} minutos y anula el anterior.", file=sys.stderr)
+
+
+def _create_owner(email: str, name: str, password_file: Path | None) -> None:
+    from access.services import NewUser
+    from installation import services
+
+    if services.is_installed():
+        raise services.AlreadyInstalled
+    user = services.install_from_terminal(NewUser(email, _password(password_file), name))
+    print(f"Propietario creado: {user.email}")
+
+
+def _recover_owner(email: str | None, password_file: Path | None) -> None:
+    from access.services import owner_emails, recover_owner
+
+    if email is None:
+        match owner_emails():
+            case []:
+                raise Mistake("todavía no hay propietario: usa «kronllm create-owner»")
+            case [only]:
+                email = only
+            case several:
+                raise Mistake(f"hay varios propietarios; elige con --email: {', '.join(several)}")
+    print(f"Contraseña nueva para {email}.", file=sys.stderr)
+    user = recover_owner(email, _password(password_file))
+    print(f"Contraseña cambiada y sesiones cerradas: {user.email}")
+
+
+def _rotate_master_key() -> None:
+    from installation.services import rotate_master_key
+
+    if rotate_master_key():
+        print("Clave maestra cambiada, con las credenciales cifradas de nuevo.")
+        print("Haz otra copia: las anteriores solo se abren con la clave de entonces.")
+    else:
+        print("Las credenciales usan la primera clave del archivo. Ya puedes quitar las demás.")
+
+
+def _apply(file: Path) -> None:
+    from catalog.declared import Change, apply, read
+    from tenancy.services import default_organization
+
+    for done in apply(default_organization(), read(file)):
+        # Lo que el archivo no nombra no es el resultado de la orden: va aparte.
+        where = sys.stderr if done.change == Change.UNDECLARED else sys.stdout
+        print(f"{done.kind} {done.name}: {done.change}", file=where)
+
+
+def _doctor(*, as_json: bool) -> int:
+    from installation.doctor import examine
+
+    return _tell(examine(), as_json=as_json)
+
+
+def _tell(checks: Sequence[Check], *, as_json: bool) -> int:
+    from installation import report
+
+    print(report.as_json(checks) if as_json else report.as_text(checks))
+    return 0 if report.passed(checks) else 1
+
+
+def _not_configured(error: ConfigurationError) -> Check:
+    """Django no arranca: ``doctor`` debe decirlo igual."""
+    from core.master_key import MasterKeyError
+    from installation.report import Check, Status, broken_key
+
+    if isinstance(error, MasterKeyError):
+        return broken_key(str(error))
+    fix = "corrige esa variable de entorno; están en docs/arquitectura.md"
+    return Check("configuration", Status.ERROR, "invalid", str(error), fix)
+
+
+def _create_key(name: str, aliases: list[str] | None, days: int | None) -> None:
+    from access.keys import create_key
+    from catalog.services import check_aliases
+    from tenancy.services import default_organization
+
+    organization = default_organization()
+    if aliases is not None:
+        check_aliases(organization, aliases)
+    try:
+        lifetime = None if days is None else timedelta(days=days)
+    except OverflowError:
+        raise Mistake("--days es demasiado grande") from None
+    row, key = create_key(organization, name, aliases=aliases, lifetime=lifetime)
+    # Solo la clave va a la salida estándar, para guardarla sin enseñarla.
+    print(key.reveal())
+    print(f"{_describe(row)}. No se puede volver a enseñar.", file=sys.stderr)
+
+
+def _describe(row: ApiKey) -> str:
+    aliases = "todos los alias" if row.aliases is None else ", ".join(row.aliases)
+    until = "no caduca" if row.expires_at is None else f"caduca el {row.expires_at:%Y-%m-%d}"
+    return f"{row}  {row.name}  {row.state}  {aliases}  {until}"
+
+
+def _list_keys() -> None:
+    from access.keys import list_keys
+    from tenancy.services import default_organization
+
+    rows = list(list_keys(default_organization()))
+    for row in rows:
+        print(_describe(row))
+    if not rows:
+        print("Todavía no hay claves: «kronllm keys create».", file=sys.stderr)
+
+
+def _revoke_key(identifier: str) -> None:
+    from access.keys import revoke_key
+    from tenancy.services import default_organization
+
+    row = revoke_key(default_organization(), identifier)
+    print(f"Clave revocada: {row} ({row.name}).")
+
+
+def _audit() -> None:
+    import json
+
+    from audit.services import events
+
+    for event in events():
+        entry = {
+            "time": event.created_at.isoformat(),
+            "actor": event.actor,
+            "action": event.action,
+            "target": event.target,
+            "organization": event.organization_id and str(event.organization_id),
+            "details": event.details,
+        }
+        # En ASCII: al redirigirlo, Windows no escribe UTF-8.
+        print(json.dumps(entry))
+
+
+def _usage(days: int, by: str, *, each: bool, as_json: bool) -> None:
+    import json
+    from dataclasses import asdict
+
+    from tenancy.services import default_organization
+    from usage.services import By, requests, totals
+
+    organization = default_organization()
+    if each:
+        for row in requests(organization, days):
+            print(json.dumps(_request(row)))
+        return
+    found = totals(organization, days, By(by))
+    if as_json:
+        print(json.dumps({"days": days, "by": by, "totals": [asdict(t) for t in found]}, indent=2))
+        return
+    if not found:
+        print("No hay peticiones en esos días.", file=sys.stderr)
+        return
+    width = max(len(by), *(len(total.name) for total in found))
+    titles = ("peticiones", "fallidas", "entrada", "salida", "sin dato", "media ms")
+    print(f"{by:<{width}}" + "".join(f"{title:>13}" for title in titles))
+    for total in found:
+        tokens = (total.input_tokens, total.output_tokens, total.unknown)
+        numbers = (total.requests, total.failed, *tokens, total.average_ms)
+        print(f"{total.name:<{width}}" + "".join(f"{number:>13}" for number in numbers))
+
+
+def _request(row: RequestRecord) -> dict[str, object]:
+    names = ("kind", "alias", "provider", "model", "stream", "status", "code")
+    tokens = ("input", "cache_read", "cache_write", "output", "reasoning")
+    return {
+        "time": row.started_at.isoformat(),
+        "request_id": str(row),
+        "key": str(row.api_key),
+        **{name: getattr(row, name) for name in names},
+        "duration_ms": row.duration_ms,
+        "first_ms": row.first_ms,
+        **{f"{name}_tokens": getattr(row, f"{name}_tokens") for name in tokens},
+    }
+
+
+def _serve(host: str, port: int) -> None:
+    import uvicorn
+    from django.conf import settings
+    from django.db import connections
+
+    from config.server import listen
+    from core import logs, master_key
+    from gateway.app import create_app
+    from installation.health import failing
+    from installation.services import is_migrated
+
+    # Todo lo que falle, mejor antes de abrir el puerto que en la primera petición.
+    if not is_migrated():
+        raise Mistake("la base de datos no está al día: ejecuta «kronllm migrate»")
+    master_key.load(settings.KRONLLM)
+    connections.close_all()
+    logs.configure()
+    app = create_app(failing, settings.KRONLLM.private_providers)
+    server = uvicorn.Server(listen(app, host, port))
+    where = f"[{host}]" if ":" in host else host
+    print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)
+    with suppress(KeyboardInterrupt):
+        server.run()
+    if not server.started:
+        raise Mistake("el servidor no pudo arrancar")
+
+
+def _port(text: str) -> int:
+    if not text.isdecimal() or not 0 < int(text) < 65536:
+        raise argparse.ArgumentTypeError("un puerto va de 1 a 65535")
+    return int(text)
+
+
+def _parser() -> argparse.ArgumentParser:
+    # Con abreviaturas, «--password X» valdría por «--password-file X».
+    parser = argparse.ArgumentParser(
+        prog="kronllm", description="KronLLM by BLANDSKRON", allow_abbrev=False
+    )
+    parser.add_argument("--version", action="version", version=f"kronllm {version('kronllm')}")
+    orders = parser.add_subparsers(dest="order", metavar="orden")
+
+    def order(name: str, text: str) -> argparse.ArgumentParser:
+        return orders.add_parser(name, help=text, description=text, allow_abbrev=False)
+
+    def password(command: argparse.ArgumentParser) -> None:
+        text = "archivo con la contraseña; sin él, se pide sin mostrarla"
+        command.add_argument("--password-file", type=Path, metavar="ARCHIVO", help=text)
+
+    order("migrate", "Prepara o actualiza la base de datos y, la primera vez, la clave maestra.")
+    order("setup-code", "Da el código para crear al propietario desde el navegador.")
+    create = order("create-owner", "Crea al propietario sin navegador. Solo la primera vez.")
+    create.add_argument("--email", required=True)
+    create.add_argument("--name", default="")
+    password(create)
+    recover = order("recover-owner", "Pone otra contraseña al propietario y cierra sus sesiones.")
+    recover.add_argument("--email", help="hace falta si hay varios")
+    password(recover)
+    order("rotate-master-key", "Cambia la clave maestra y vuelve a cifrar las credenciales.")
+    text = "Crea o cambia los proveedores y alias que dice kronllm.toml. No borra nada."
+    apply = order("apply", text)
+    text = "kronllm.toml de esta carpeta, si no se dice"
+    apply.add_argument("--file", type=Path, default="kronllm.toml", metavar="ARCHIVO", help=text)
+    text = "Dice qué falla y cómo arreglarlo. Pide a cada proveedor su lista de modelos; no gasta."
+    doctor = order("doctor", text)
+    doctor.add_argument("--json", action="store_true", help="para que lo lea un programa")
+    order("audit", "Escribe los cambios administrativos, uno por línea en JSON.")
+    text = "Peticiones, tokens y tiempo, por alias. No enseña contenido: no se guarda."
+    usage = order("usage", text)
+    usage.add_argument("--days", type=int, default=30, metavar="DÍAS", help="30 si no se dice")
+    text = "suma por alias, por clave o por proveedor y modelo"
+    usage.add_argument("--by", choices=("alias", "key", "provider"), default="alias", help=text)
+    shape = usage.add_mutually_exclusive_group()
+    shape.add_argument("--json", action="store_true", help="los totales, para un programa")
+    text = "en vez de sumar, cada petición, una por línea en JSON"
+    shape.add_argument("--each", action="store_true", help=text)
+    serve = order("serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI.")
+    # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
+    serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
+    serve.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
+    keys = order("keys", "Claves de API: con ellas entran las aplicaciones.")
+    actions = keys.add_subparsers(dest="action", metavar="acción", required=True)
+
+    def action(name: str, text: str) -> argparse.ArgumentParser:
+        return actions.add_parser(name, help=text, description=text, allow_abbrev=False)
+
+    new = action("create", "Crea una clave y escribe solo la clave. No se puede volver a enseñar.")
+    new.add_argument("name", metavar="aplicación")
+    new.add_argument("--alias", action="append", help="limita la clave a este alias; se repite")
+    new.add_argument("--days", type=int, metavar="DÍAS", help="caduca pasados estos días")
+    action("list", "Enseña las claves, sin su secreto.")
+    revoke = action("revoke", "Anula una clave en 5 segundos o menos.")
+    revoke.add_argument("identifier", metavar="identificador", help="como kllm_…, de «keys list»")
+    return parser
+
+
+def _run(options: argparse.Namespace) -> int:
+    match options.order:
+        case "migrate":
+            _migrate()
+        case "setup-code":
+            _setup_code()
+        case "create-owner":
+            _create_owner(options.email, options.name, options.password_file)
+        case "recover-owner":
+            _recover_owner(options.email, options.password_file)
+        case "rotate-master-key":
+            _rotate_master_key()
+        case "apply":
+            _apply(options.file)
+        case "doctor":
+            return _doctor(as_json=options.json)
+        case "audit":
+            _audit()
+        case "usage":
+            _usage(options.days, options.by, each=options.each, as_json=options.json)
+        case "serve":
+            _serve(options.host, options.port)
+        case "keys":
+            match options.action:
+                case "create":
+                    _create_key(options.name, options.alias, options.days)
+                case "list":
+                    _list_keys()
+                case "revoke":
+                    _revoke_key(options.identifier)
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="kronllm", description="KronLLM by BLANDSKRON")
-    parser.add_argument("--version", action="version", version=f"kronllm {version('kronllm')}")
-    parser.parse_args(argv)
-    parser.print_help()
-    return 0
+    parser = _parser()
+    options = parser.parse_args(argv)
+    if options.order is None:
+        parser.print_help()
+        return 0
+    if os.name == "posix":
+        # La base guarda sesiones y huellas de contraseñas: nadie más en el servidor la lee.
+        os.umask(0o077)
+
+    from core.settings import ConfigurationError
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    try:
+        import django
+
+        django.setup()
+    except ConfigurationError as error:
+        if options.order == "doctor":
+            return _tell([_not_configured(error)], as_json=options.json)
+        return _fail(str(error))
+
+    from django.core.exceptions import ValidationError
+    from django.db import OperationalError, ProgrammingError
+
+    from access.services import AccessError
+    from audit.services import Actor, acting
+    from catalog.services import CatalogError
+    from installation.services import InstallationError
+    from usage.services import UsageError
+
+    known = (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError, UsageError)
+    try:
+        with acting(Actor.TERMINAL):
+            return _run(options)
+    except known as error:
+        return _fail(str(error))
+    except ValidationError as error:
+        return _fail(" ".join(error.messages))
+    except OperationalError, ProgrammingError:
+        # Sin el mensaje original: puede llevar el servidor y el usuario de la base.
+        return _fail("la base de datos no responde o le falta «kronllm migrate»")
+
+
+def _fail(message: str) -> int:
+    print(f"kronllm: {message}", file=sys.stderr)
+    return 1

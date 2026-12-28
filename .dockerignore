@@ -1,9 +1,16 @@
 # Lista de permitidos: lo que no aparece aquí no llega a la construcción.
 *
+!access
+!audit
+!catalog
 !config
+!core
 !gateway
+!installation
 !protocol
 !providers
+!tenancy
+!usage
 !pyproject.toml
 !uv.lock
 !LICENSE

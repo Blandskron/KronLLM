@@ -14,7 +14,7 @@ ALLOWED: dict[str, set[str]] = {
     "audit": {"core"},
     "tenancy": {"core", "audit"},
     "access": {"core", "audit", "tenancy"},
-    "catalog": {"core", "audit", "tenancy", "access"},
+    "catalog": {"core", "audit", "tenancy", "access", "providers"},
     "providers": {"core", "protocol"},
     "routing": {"core", "protocol"},
     "usage": {"core", "audit", "tenancy", "access", "catalog", "protocol"},
@@ -32,7 +32,21 @@ PURE = {"core", "protocol", "providers", "routing"}
 
 # Paquetes externos admitidos, además de la biblioteca estándar. Lo demás se rechaza.
 # Cada uno se añade al módulo que lo usa cuando entra en pyproject.toml.
-EXTERNAL: dict[str, set[str]] = {}
+EXTERNAL: dict[str, set[str]] = {
+    "core": {"anyio", "cryptography", "httpcore2"},
+    "access": {"django"},
+    "audit": {"django"},
+    "catalog": {"django"},
+    "config": {"django", "uvicorn"},
+    "gateway": {"fastapi", "starlette"},
+    "installation": {"django"},
+    "tenancy": {"django"},
+    "usage": {"django"},
+}
+# Abren conexiones. Solo la salida protegida las usa, también si son de la biblioteca estándar.
+NETWORK = {"anyio", "httpcore2", "socket", "ssl", "http.client", "urllib.request"}
+NETWORK |= {"xmlrpc.client", "ftplib", "smtplib", "imaplib", "poplib"}
+GUARDED = "core/net.py"
 FRAMEWORKS = {"django", "rest_framework", "drf_spectacular", "fastapi", "starlette"}
 
 
@@ -62,6 +76,8 @@ def _imports(tree: ast.AST, package: list[str]) -> Iterator[tuple[int, str]]:
                 parent = package[: len(package) - node.level + 1]
                 base = ".".join([*parent, *([node.module] if node.module else [])])
             yield node.lineno, base
+            if base in {"http", "urllib", "xmlrpc"}:
+                yield from ((node.lineno, f"{base}.{alias.name}") for alias in node.names)
         elif isinstance(node, ast.Call) and (target := _dynamic_import(node)):
             yield node.lineno, target
 
@@ -79,6 +95,9 @@ def violations(root: Path) -> list[str]:
             for line, target in _imports(tree, [*relative.parts[:-1]]):
                 where = f"{relative.as_posix()}:{line}"
                 top = target.partition(".")[0]
+                if {top, target} & NETWORK and relative.as_posix() != GUARDED:
+                    found.append(f"{where}: solo {GUARDED} abre conexiones: {target!r}")
+                    continue
                 if top in ALLOWED:
                     if top != module and top not in ALLOWED[module]:
                         found.append(f"{where}: {module} no puede importar {target!r}")

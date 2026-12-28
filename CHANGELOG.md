@@ -4,6 +4,29 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- [Manual de integración](docs/integrar.md) para agentes y personas. Explica cómo ponerlo en marcha desde el repositorio y conectarle un proyecto.
+- `kronllm serve`: `/v1/models`, chat y embeddings como la API de OpenAI, con streaming, límites de tamaño y de tiempo, y errores con código propio. La imagen publicada todavía no lo trae.
+- Configuración por entorno, clave maestra y cifrado de lo guardado.
+- Salida de red protegida y `KRONLLM_PRIVATE_PROVIDERS`, para autorizar modelos en la red propia.
+- `kronllm apply` crea o cambia los proveedores y alias que dice `kronllm.toml`, todo o nada. Repetirlo no cambia nada, y el archivo señala dónde está cada credencial, sin contenerla.
+- `kronllm doctor` dice qué falla y cómo arreglarlo; con `--json`, para un programa.
+- Proveedores, credenciales cifradas y alias, con prueba de conexión.
+- Claves de API con `kronllm keys create`, `list` y `revoke`: limitadas a unos alias, con caducidad y revocables.
+- Envío de chat, herramientas y embeddings a OpenAI, Groq, Ollama y compatibles, con y sin streaming, probado con un servidor simulado. Lo que un proveedor ignoraría se rechaza antes de enviarlo.
+- Respuestas en JSON con `response_format`, como `json_object` o `json_schema`. Si el modelo no lo admite, 400 `unsupported_capability` que lo dice.
+- `kronllm serve` escribe en su salida estándar una línea JSON por petición, sin contenido, claves ni direcciones. Cada respuesta lleva su `X-Request-Id`, y se devuelve el `X-Correlation-Id` recibido si es un UUID o una traza.
+- `/health/live` y `/health/ready`, sin clave: si el proceso responde, y si la base, sus migraciones y la clave maestra están listas.
+- `kronllm audit` enseña cada cambio de proveedores, credenciales, alias, claves, propietario y clave maestra. Solo se añade. Lo anterior a esta versión no consta.
+- `kronllm usage` suma peticiones, tokens y tiempo por alias, clave o proveedor; con `--each`, enseña cada petición. Lo que el proveedor no informa consta como desconocido, no como cero. Si la base no responde, el consumo espera en memoria; con 10 000 peticiones pendientes, se rechazan las nuevas con 503.
+- `kronllm rotate-master-key` cambia la clave maestra y vuelve a cifrar las credenciales.
+- Base de datos en SQLite o PostgreSQL, con una organización y un proyecto por defecto.
+- Órdenes `kronllm migrate`, `setup-code`, `create-owner` y `recover-owner`: preparar la instancia, crear a su propietario una sola vez y recuperar su acceso. Sesión con límite de intentos, aún sin pantalla.
+- Una petición de chat con dos topes de salida distintos, un tope de cero, `temperature` o `top_p` fuera de rango, u opciones de streaming desconocidas se rechaza en vez de aceptarse.
+
+## 0.0.0 - 2026-12-23
+
+Imagen de muestra en Docker Hub, `amd64` y `arm64`, publicada a mano, con SBOM y sin firma: solo responde a `--version` y `--help`.
+
 - Investigación de plataformas, arquitectura, decisiones, modelo de amenazas y roadmap.
 - Herramientas de desarrollo, reglas entre módulos, CI e imagen de prueba. Ninguna función todavía.
 - Modelo canónico y su traducción a Chat Completions, Anthropic Messages y Gemini. Aún no envía peticiones.

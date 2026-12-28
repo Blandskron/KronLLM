@@ -15,7 +15,7 @@ import random
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from protocol.model import Call, Image, Message, Response, Text, Tool, ToolResult
+from protocol.model import Call, Image, JsonFormat, Message, Response, Text, Tool, ToolResult
 from protocol.reading import Json, Object, as_object, dumps, loads
 
 PUBLISHED = Path(__file__).parent / "published"
@@ -25,6 +25,14 @@ WEATHER = Tool(
     "Tiempo actual en un lugar",
     {"type": "object", "properties": {"location": {"type": "string"}}, "required": ["location"]},
 )
+
+SCHEMA: Object = {
+    "type": "object",
+    "properties": {"zona": {"type": "string"}, "grados": {"type": "number"}},
+    "required": ["zona", "grados"],
+    "additionalProperties": False,
+}
+FORECAST = JsonFormat(SCHEMA, "tiempo", "El tiempo en un lugar", strict=True)
 
 
 def published(name: str) -> Object:

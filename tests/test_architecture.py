@@ -74,6 +74,11 @@ def write(root: Path, file: str, code: str) -> None:
         ("access/x.py", "from config import cli"),
         ("providers/x.py", "import litellm"),
         ("unknown/x.py", ""),
+        ("core/x.py", "import httpcore2"),
+        ("gateway/x.py", "import socket"),
+        ("access/x.py", "from http.client import HTTPConnection"),
+        ("catalog/x.py", "from urllib import request"),
+        ("catalog/x.py", "import urllib.request"),
     ],
 )
 def test_forbidden_code_is_detected(tmp_path: Path, file: str, code: str) -> None:
@@ -88,6 +93,8 @@ def test_forbidden_code_is_detected(tmp_path: Path, file: str, code: str) -> Non
         ("providers/x.py", "from protocol.events import Event\nfrom core import net"),
         ("providers/sub/x.py", "from ..base import Adapter"),
         ("gateway/x.py", "import json\nfrom usage import budgets"),
+        ("core/net.py", "import socket\nimport anyio\nimport httpcore2"),
+        ("gateway/x.py", "from http import HTTPStatus\nfrom urllib.parse import urlsplit"),
         ("config/x.py", "from console import views\nfrom gateway import app"),
     ],
 )

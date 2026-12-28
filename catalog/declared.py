@@ -1,0 +1,177 @@
+"""``kronllm.toml``: los proveedores y alias que debe haber, para instalar sin pantalla (ADR-24).
+
+El archivo puede ir al repositorio: dice en qué archivo está cada credencial y nunca la contiene.
+Los errores dicen dónde está el fallo sin repetir lo escrito: pudo ser una clave fuera de su sitio.
+"""
+
+import tomllib
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from django.db import transaction
+
+from catalog.models import Alias, Provider
+from catalog.services import (
+    NAME,
+    CatalogError,
+    lock,
+    read_credential,
+    save_alias,
+    save_provider,
+)
+from tenancy.models import Organization
+
+FILE = "kronllm.toml"
+PROVIDER = "proveedor"
+ALIAS = "alias"
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    # Cómo nombrarla en un error.
+    where: str
+    fields: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Declaration:
+    providers: tuple[Entry, ...]
+    aliases: tuple[Entry, ...]
+    # Desde ella se busca una credencial con ruta relativa.
+    folder: Path
+
+
+class Change(StrEnum):
+    CREATED = "creado"
+    UPDATED = "cambiado"
+    SAME = "sin cambios"
+    # Todavía no se borra nada: se dice, porque un alias que ya no se nombra sigue respondiendo.
+    UNDECLARED = "sigue igual, aunque el archivo no lo nombra"
+
+
+@dataclass(frozen=True)
+class Applied:
+    kind: str
+    name: str
+    change: Change
+
+
+# --- Leer
+
+
+def read(path: Path) -> Declaration:
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except OSError:
+        raise CatalogError(
+            f"no se puede leer el archivo: se busca {FILE} en la carpeta actual, o el de --file"
+        ) from None
+    except UnicodeDecodeError:
+        # Lo que escribe «>» en Windows PowerShell 5.1 es UTF-16.
+        raise CatalogError("el archivo debe ser texto en UTF-8") from None
+    try:
+        found = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise CatalogError(
+            f"línea {error.lineno}, columna {error.colno}: no es TOML válido. Los textos van entre "
+            "comillas, y las rutas, con /"
+        ) from None
+    if not found or not found.keys() <= {"providers", "aliases"}:
+        raise CatalogError("el archivo lleva apartados [providers.nombre] y [aliases.nombre]")
+    return Declaration(
+        _entries(found, "providers", PROVIDER, {"kind"}, {"base_url", "credential_file"}),
+        _entries(found, "aliases", ALIAS, {"provider", "model"}, set()),
+        path.absolute().parent,
+    )
+
+
+def _entries(
+    found: Mapping[str, Any], section: str, kind: str, needed: set[str], optional: set[str]
+) -> tuple[Entry, ...]:
+    entries = []
+    table = found.get(section, {})
+    if not isinstance(table, dict):
+        raise CatalogError(f"cada {kind} va en su propio apartado, como [{section}.nombre]")
+    for number, (name, fields) in enumerate(table.items(), start=1):
+        where = f"{kind} «{name}»" if NAME.fullmatch(name) else f"{kind} número {number}"
+        if not isinstance(fields, dict):
+            raise CatalogError(f"cada {kind} va en su propio apartado, como [{section}.nombre]")
+        if any(isinstance(value, dict) for value in fields.values()):
+            raise CatalogError(
+                f'{where}: un nombre con punto va entre comillas, como [{section}."a.b"]'
+            )
+        if not fields.keys() <= needed | optional:
+            known = ", ".join(sorted(needed | optional))
+            hint = ". La credencial no se escribe aquí" if "credential_file" in optional else ""
+            raise CatalogError(f"{where}: solo admite {known}{hint}")
+        if missing := sorted(needed - fields.keys()):
+            raise CatalogError(f"{where}: falta {', '.join(missing)}")
+        for field, value in fields.items():
+            if not isinstance(value, str) or not value:
+                raise CatalogError(f"{where}: {field} debe ser un texto entre comillas, no vacío")
+        entries.append(Entry(name, where, fields))
+    return tuple(entries)
+
+
+# --- Aplicar
+
+
+def apply(organization: Organization, declaration: Declaration) -> list[Applied]:
+    """Todo o nada. Repetirlo no cambia nada, y lo que el archivo no nombra se queda como está."""
+    credentials = {}
+    for entry in declaration.providers:
+        if (file := entry.fields.get("credential_file")) is not None:
+            with _naming(entry):
+                credentials[entry.name] = read_credential(declaration.folder / file)
+    with transaction.atomic():
+        lock()
+        before = _stored(organization)
+        for entry in declaration.providers:
+            kind, base_url = entry.fields["kind"], entry.fields.get("base_url")
+            credential = credentials.get(entry.name)
+            with _naming(entry):
+                save_provider(
+                    organization, entry.name, kind, base_url=base_url, credential=credential
+                )
+        for entry in declaration.aliases:
+            with _naming(entry):
+                save_alias(organization, entry.name, **entry.fields)
+        after = _stored(organization)
+    declared = {(PROVIDER, entry.name) for entry in declaration.providers}
+    declared |= {(ALIAS, entry.name) for entry in declaration.aliases}
+
+    def change(key: tuple[str, str]) -> Change:
+        if key not in declared:
+            return Change.UNDECLARED
+        if key not in before:
+            return Change.CREATED
+        return Change.SAME if before[key] == after[key] else Change.UPDATED
+
+    return [Applied(*key, change(key)) for key in after]
+
+
+@contextmanager
+def _naming(entry: Entry) -> Iterator[None]:
+    """Los servicios no saben de qué apartado del archivo viene lo que rechazan."""
+    try:
+        yield
+    except CatalogError as error:
+        raise CatalogError(f"{entry.where}: {error}") from None
+
+
+def _stored(organization: Organization) -> dict[tuple[str, str], object]:
+    """Lo que hay en la base, para decir qué cambió de verdad y no qué se pidió."""
+    providers = Provider.objects.in_organization(organization).order_by("name")
+    aliases = Alias.objects.in_organization(organization).order_by("name")
+    return {
+        (PROVIDER, name): rest
+        for name, *rest in providers.values_list("name", "kind", "base_url", "credential__sealed")
+    } | {
+        (ALIAS, name): rest
+        for name, *rest in aliases.values_list("name", "provider__name", "model")
+    }

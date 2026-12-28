@@ -1,29 +1,19 @@
 # Arquitectura
 
-Estado: `PROPUESTA`, salvo las reglas entre módulos y el [modelo canónico](#modelo-canónico), que ya tienen código y pruebas. Las razones y lo descartado están en [decisiones](decisiones.md); el orden de construcción, en el [roadmap](../ROADMAP.md).
+Cómo se organiza KronLLM por dentro y, al final, por qué: las [decisiones](#decisiones) y los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas, auditoría y consumo. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md).
 
-## Alcance
-
-| Dentro | Fuera |
-|---|---|
-| API única para modelos de cualquier proveedor | Agentes, memoria, planificación y ejecución de herramientas |
-| Credenciales, permisos, enrutado, límites, presupuestos | RAG, bases vectoriales y documentos |
-| Registro de capacidades y precios | Alojar o entrenar modelos |
-| Prompts versionados y evaluaciones | Lógica de negocio y flujos |
-| Métricas, trazas, auditoría | Cobro a clientes finales y facturación |
-
-KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta.
+KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
 ## Forma general
 
-**Monolito modular: un repositorio, una imagen y una base de datos** ([ADR-01](decisiones.md#adr-01)). El plano de datos atiende a las aplicaciones; el de control, a quien administra.
+**Monolito modular: un repositorio, una imagen y una base de datos** ([ADR-01](#adr-01)). El plano de datos atiende a las aplicaciones; el de control, a quien administra.
 
 ```mermaid
 flowchart LR
   A[Aplicaciones y agentes] -->|"clave de API"| G
   H[Administradores] -->|"sesión"| C
   subgraph K[Contenedor KronLLM]
-    G["Plano de datos<br/>FastAPI: /v1, /kron/v1"]
+    G["Plano de datos<br/>FastAPI: /v1"]
     C["Plano de control<br/>Django: consola, /api/v1"]
     W["Tareas de fondo"]
     S["Servicios de dominio"]
@@ -33,23 +23,11 @@ flowchart LR
   end
   S --> DB[(SQLite o PostgreSQL)]
   S --> V[/Volumen: clave maestra/]
-  S -. "varias réplicas" .-> R[(Valkey o Redis)]
   G --> P1[Proveedores externos]
   G --> P2[Modelos locales]
-  C -. opcional .-> I[KronIAM u otro OIDC]
-  K -. opcional .-> O[OpenTelemetry y Prometheus]
 ```
 
-### Papeles del proceso
-
-| `kronllm serve --role` | Contiene | Cuándo |
-|---|---|---|
-| `all` (por defecto) | Todo, en un proceso y un puerto | Probar y equipos pequeños |
-| `gateway` | Solo el plano de datos. No monta la consola ni sus rutas | Producción: lo que ven las aplicaciones |
-| `console` | Consola y API de administración | Producción: red privada |
-| `worker` | Tareas periódicas y trabajos | Producción: **una** réplica activa |
-
-Separar papeles no cambia la imagen, la base ni el código.
+Desde la 0.5, `kronllm serve --role` podrá separar `gateway`, `console` y `worker` en procesos distintos, con la misma imagen. Hasta entonces va todo en uno.
 
 ### Módulos
 
@@ -62,7 +40,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `audit` | Eventos de administración | `core` |
 | `tenancy` | Organización, proyecto, aplicación, membresía | `core`, `audit` |
 | `access` | Usuarios, sesión, roles, claves de API, decisión única de permiso | `core`, `audit`, `tenancy` |
-| `catalog` | Proveedor, credencial, modelo, despliegue, alias, capacidades, precios | `core`, `audit`, `tenancy`, `access` |
+| `catalog` | Proveedor, credencial, modelo, despliegue, alias, capacidades, precios | `core`, `audit`, `tenancy`, `access`, `providers` |
 | `providers` | Adaptadores: canónico ↔ protocolo del proveedor. Puro | `core`, `protocol` |
 | `routing` | Elegir despliegue, reintentar, cortar. Trabaja sobre la instantánea. Puro | `core`, `protocol` |
 | `usage` | Consumo, costo, presupuestos y límites | `core`, `protocol`, `audit`, `tenancy`, `access`, `catalog` |
@@ -71,22 +49,130 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy existen él, `protocol`, `providers` y `gateway`, los tres últimos solo con la traducción: nada envía peticiones todavía. `prompts`, `evaluations`, `guardrails` y `jobs` llegan después de la 1.0, con sus reglas.
+`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `routing`, `console` ni `api`.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
-### Tecnología
+### Configuración
 
-| Pieza | Elección | Motivo |
+Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre mal escrito no pasa por valor por defecto.
+
+| Variable | Qué es |
+|---|---|
+| `KRONLLM_DATA_DIR` | Carpeta de datos, en ruta absoluta. Obligatoria |
+| `KRONLLM_DATABASE_URL` | `postgresql://usuario:clave@servidor:puerto/base`. Sin ella, SQLite en la carpeta de datos |
+| `KRONLLM_MASTER_KEY_FILE` | Clave maestra montada desde fuera. KronLLM la lee; no la crea ni la rota |
+| `KRONLLM_PUBLIC_URL` | Dirección con la que se abre la consola, como `https://llm.example.com`. Con `https`, las cookies exigen conexión cifrada. Sin ella, la consola solo se podrá abrir desde el propio equipo |
+| `KRONLLM_PRIVATE_PROVIDERS` | Modelos en tu propia red, como `ollama:11434,10.0.0.5:8000`. Sin ella, solo se sale a Internet |
+
+### Clave maestra
+
+Un archivo, por defecto `master.key` en la carpeta de datos ([código](../core/master_key.py), [pruebas](../tests/test_core.py), [ADR-13](#adr-13)).
+
+- **No se acepta en una variable de entorno:** se vería al inspeccionar el contenedor.
+- **Si falta, KronLLM se detiene.** Solo la crea la instalación: generar otra escondería que lo guardado ya no se abre.
+- **Rotar:** `kronllm rotate-master-key` añade una clave nueva, vuelve a cifrar cada credencial y retira la vieja. Si se corta, repetirla la termina. Cierra las sesiones de la consola, y las copias anteriores siguen necesitando la clave de entonces.
+- **Con una clave externa,** pon la nueva en la primera línea del archivo, deja la vieja debajo, ejecuta la misma orden y quita la vieja.
+
+### Salida de red
+
+Quien registra un proveedor escribe su dirección, y KronLLM la llama desde dentro de tu red. Por eso hay una sola salida ([código](../core/net.py), [pruebas](../tests/test_net.py), [ADR-05](#adr-05)).
+
+- **Se comprueba la IP al abrir cada conexión,** y se conecta a esa misma IP. Un nombre que cambia después de registrarlo no se cuela, y basta una IP prohibida para descartar las demás.
+- **La red propia está cerrada** salvo los `servidor:puerto` de `KRONLLM_PRIVATE_PROVIDERS`. Solo a esos se puede ir sin TLS.
+- **Los metadatos de las nubes no se pueden autorizar:** AWS, Azure, Google Cloud, Oracle, Alibaba y todo `169.254.0.0/16`.
+- **El certificado se comprueba siempre,** contra el nombre y con las autoridades del sistema. Para una propia, `SSL_CERT_FILE`.
+- **No se aceptan** redirecciones, respuestas comprimidas ni de más de 64 MiB, un valor de partida.
+- **No se usan los proxies del entorno.** Un servidor que solo sale a Internet por un proxy todavía no puede usar KronLLM.
+
+Cada error dice si pudo cobrarse, que es lo que decide si se [reintenta](#qué-se-reintenta):
+
+| Error | ¿Salió la petición? |
+|---|---|
+| `Blocked`, `NotConnected` | No |
+| `TimedOut`, `Interrupted` | Quizá: **pudo cobrarse** |
+| `Unsafe` | Sí, y la respuesta no se acepta |
+
+### Primer arranque y sesión
+
+No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en el servidor decide quién es el propietario ([código](../installation/services.py), [pruebas](../tests/test_installation.py)).
+
+| Orden | Hace |
+|---|---|
+| `kronllm migrate` | Prepara o actualiza la base. La primera vez, crea la clave maestra; con propietario o credenciales ya guardadas, nunca |
+| `kronllm setup-code` | Da un código para crear al propietario desde el navegador. Sirve una vez, dura 30 minutos y anula el anterior |
+| `kronllm create-owner --email …` | Crea al propietario sin navegador |
+| `kronllm recover-owner` | Cambia su contraseña, desbloquea la cuenta y cierra sus sesiones |
+
+- **Nace uno.** Comprobar el código, gastarlo y decidir quién gana es una sola sentencia en la base: con 20 intentos simultáneos, uno.
+- **La contraseña** se pide sin mostrarla o se lee de un archivo (`--password-file`); no se admite como argumento. Mínimo 15 caracteres, lo que [NIST](https://pages.nist.gov/800-63-4/sp800-63b.html) exige sin segundo factor, y sin reglas de composición.
+- **Intentos:** 10 por cuenta y 50 por dirección cada 15 minutos; 10 para el código, en toda la instancia. Se cuentan en la base, antes de comprobar nada. En IPv6 cuenta la red `/64`.
+- **La sesión** dura 12 horas desde que se entra, se use o no. Cambiar la contraseña o desactivar la cuenta la cierra. Toda página exige sesión salvo que declare lo contrario.
+- **Falta** la pantalla: llega en T2-10. Tras un proxy, todas las visitas parecerán venir de él hasta que el servidor sepa leer la dirección real.
+
+### Alta de un proveedor
+
+`kronllm apply` crea o cambia lo que dice `kronllm.toml` ([archivo](../catalog/declared.py), [servicios](../catalog/services.py), [pruebas](../tests/test_declared.py), [ADR-24](#adr-24)). El formato está en [integrar](integrar.md#1-poner-en-marcha-kronllm).
+
+- **Todo o nada:** con un error, nada cambia. Repetirlo tampoco cambia nada, ni siquiera vuelve a cifrar la credencial.
+- **Lo que el archivo no nombra se queda** y `apply` lo dice. Sin `credential_file`, se conserva la credencial guardada.
+- **Un servidor en marcha lo nota solo,** en unos segundos.
+
+| Tipo | Dirección | Credencial |
 |---|---|---|
-| Lenguaje | Python 3.14 | El de KronIAM; Agnara también lo exige |
-| Plano de control | Django 5.2 LTS, DRF, drf-spectacular | Consola, migraciones y patrones ya probados en KronIAM |
-| Plano de datos | FastAPI sobre ASGI | Asíncrono, contratos Pydantic y OpenAPI ([ADR-02](decisiones.md#adr-02), pendiente de confirmar con T0-05) |
-| Salida HTTP | `httpx` tras una interfaz propia | Sustituible ([ADR-05](decisiones.md#adr-05)) |
-| Base de datos | SQLite para probar; PostgreSQL en producción | [ADR-03](decisiones.md#adr-03) |
-| Estado compartido | Valkey o Redis, solo con varias réplicas de `gateway` | [ADR-04](decisiones.md#adr-04) |
-| Tareas | Papel `worker` con trabajos en la base | Sin Celery ([ADR-16](decisiones.md#adr-16)) |
-| Interfaz | Plantillas Django y KronDesignSystem | [ADR-17](decisiones.md#adr-17) |
+| `openai`, `groq` | La conocida, salvo que se dé otra | Obligatoria |
+| `ollama`, `openai-compatible` | Hay que darla; suele acabar en `/v1` | Opcional |
+
+- **La credencial entra por un archivo,** en UTF-8 y sin nada más dentro. Se cifra, se puede sustituir y ninguna orden la enseña.
+- **Está atada a su proveedor y a su dirección.** Al cambiar la dirección hay que volver a darla, y quien altere la base sin la clave maestra no puede enviarla a otro servidor.
+- **Un alias lleva a un modelo de un proveedor.** Cambiar adónde lleva no toca las aplicaciones.
+- **Todavía no se borran** proveedores ni alias: se sustituyen.
+
+**Probar la conexión** pide la lista de modelos, que no genera nada. Solo ocurre cuando alguien lo pide, y el resultado dice qué mirar:
+
+| Resultado | Qué pasa |
+|---|---|
+| `ok` | Responde; trae los modelos que ofrece |
+| `credential` | Rechaza la credencial, o no puede listar modelos |
+| `address` | Dirección no permitida, o ahí no hay una API compatible |
+| `unreachable` | No se puede conectar |
+| `unavailable` | Responde con un error, limita las peticiones o no termina |
+
+Un compatible que no tenga `/models` da `address` aunque funcione.
+
+### Diagnóstico
+
+`kronllm doctor` dice qué impide que una aplicación reciba respuesta ([código](../installation/doctor.py), [pruebas](../tests/test_declared.py)). Mira lo guardado, no `kronllm.toml`, y prueba la conexión con cada proveedor. No comprueba que `kronllm serve` esté en marcha. Termina con 1 si algo falla; un aviso no cuenta como fallo.
+
+Con `--json` escribe `{"ok": …, "checks": […]}`. Cada elemento lleva `check`, `name`, `status` (`ok`, `warning` o `error`), `code`, `detail` y `fix`, que es cómo arreglarlo:
+
+| `check` | `code`, además de `ok` |
+|---|---|
+| `configuration` | `invalid`. Solo aparece si falla |
+| `database` | `unreachable`, `not_migrated` |
+| `master_key` | `missing`, `invalid` |
+| `provider` | `credential`, `address`, `unreachable`, `unavailable`, de la tabla anterior, y `credential_unreadable` |
+| `alias` | `none`; como aviso, `model_not_listed` y `not_checked`, si falla su proveedor |
+| `key` | `none` |
+
+Si falla uno de los tres primeros, se detiene ahí: lo demás no se puede saber.
+
+### Claves de API
+
+Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../tests/test_keys.py)).
+
+| Orden | Hace |
+|---|---|
+| `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--days`, caduca |
+| `kronllm keys list` | Identificador, aplicación, estado, alias y caducidad. Nunca el secreto |
+| `kronllm keys revoke kllm_…` | La anula. Admite el identificador o la clave entera, si es lo que se ha filtrado |
+
+- **Se enseña una vez.** La clave es `kllm_<identificador>_<secreto>`, con 256 bits al azar, y solo se guarda su huella.
+- **Sin `--alias` vale para todos,** también los que se creen después. Sin `--days` no caduca.
+- **Cambiarla sin cortes:** crea otra con el mismo nombre, ponla en la aplicación y revoca la anterior.
+- **Revocar tarda 5 segundos como mucho.** El servidor comprueba las claves en memoria y las relee cada 2. La caducidad se mira en cada petición.
+- **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
+- **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.
 
 ## Una petición
 
@@ -111,47 +197,41 @@ sequenceDiagram
   G->>B: liquidar: tokens, costo, intentos
 ```
 
-1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo; en el papel `all`, al momento.
+**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) cada alias tiene un destino y se hace un intento: el reintento y el presupuesto del dibujo son de la E3 y la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
+
+1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo. Las credenciales se recuerdan abiertas mientras no cambien, así que rotar la clave maestra no para el servidor. Una que no se pueda abrir solo deja sin servicio a sus alias.
 2. **Permiso en cada destino.** Se comprueba en todos los despliegues candidatos, también en los de fallback.
-3. **Sin contenido por defecto.** Se registran metadatos, no prompts ni respuestas ([ADR-12](decisiones.md#adr-12)).
-4. **Nada tras el primer dato.** Si el stream se corta con contenido ya enviado, se emite un error y se cierra. No se cambia de proveedor a mitad de una respuesta.
+3. **Sin contenido por defecto.** Se registran metadatos, no prompts ni respuestas ([ADR-12](#adr-12)).
+4. **Nada tras el primer dato.** Un fallo anterior sale con su código HTTP. Si el stream se corta con contenido ya enviado, se emite un error y se cierra. No se cambia de proveedor a mitad de una respuesta.
 5. **Cancelación.** Si la aplicación se desconecta, se corta la conexión con el proveedor y se liquida lo consumido.
 
 ### Si falla la base de datos
 
-`/health/ready` responde 503. Las peticiones con presupuesto o límite estricto se rechazan con 503. Las demás siguen con la instantánea y su consumo queda en una cola acotada en memoria; si se llena, también se rechazan. Lo perdido en un corte se cuenta y se publica como métrica.
+**Hoy** se sigue con lo último leído, sin hacer esperar a nadie; si no se había leído nada, 503. `/health/ready` responde 503 ([pruebas](../tests/test_server.py)). **No reinicies por eso:** el proceso perdería la copia con la que sigue atendiendo.
 
-## Superficies de API
+**El consumo espera en memoria,** hasta 10 000 peticiones ([código](../usage/recorder.py), [pruebas](../tests/test_usage.py)). Llena, chat y embeddings responden 503 `unavailable`: aceptar más sería gastar sin poder contarlo. Al volver la base se guarda todo.
 
-| Ruta | Para | Contrato |
+**Lo que falta:** rechazar con 503 lo que tenga presupuesto o límite estricto, cuando existan, y publicar lo perdido como métrica.
+
+## API
+
+| Ruta | Para | Llega en |
 |---|---|---|
-| `/v1/…` | Aplicaciones con cualquier SDK de OpenAI | Compatible: subconjunto documentado y probado con los SDK oficiales |
-| `/kron/v1/…` | Aplicaciones que quieren lo que OpenAI no expresa: requisitos, decisión de ruta, costo, bloques del proveedor | Nativo, versionado, con OpenAPI |
-| `/api/v1/…` | Administrar por programa | DRF, con OpenAPI |
-| `/health/live`, `/health/ready`, `/metrics` | Operación | Sin secretos; `/metrics` protegido |
+| `/v1/models`, `/v1/chat/completions`, `/v1/embeddings` | Aplicaciones, con cualquier SDK de OpenAI | 0.1 |
+| `/health/live`, `/health/ready` | Operación | 0.1 |
+| `/api/v1/…` | Administrar por programa | 0.4 |
+| `/metrics` | Operación, protegido | 0.5 |
 
-Swagger y ReDoc se sirven desde la imagen, uno por superficie.
+Los campos que admite el chat están en [integrar](integrar.md#3-ceñirse-al-contrato).
 
-### Compatible con OpenAI
-
-| Operación | Etapa |
-|---|---|
-| `GET /v1/models`: solo lo que la clave puede usar | 0.1 |
-| `POST /v1/chat/completions`, con y sin SSE | 0.1 |
-| `POST /v1/embeddings` | 0.1 |
-| Herramientas, JSON Schema, imágenes de entrada | 0.2 |
-| `POST /v1/responses`, sin estado | 1.1 |
-| Imágenes, audio, lotes | 1.4 |
-
-Reranking no existe en OpenAI: solo tendrá API nativa (1.1).
-
-- **`model`** es siempre un alias o un modelo permitido. Nunca una URL ni una credencial.
-- **Errores** con la forma de OpenAI (`error.message`, `type`, `param`, `code`) y códigos propios estables. El texto original del proveedor no se reenvía tal cual: puede contener datos de la cuenta.
-- **Cabeceras de respuesta:** `X-Request-Id`, `X-KronLLM-Model`, `X-KronLLM-Attempts` y `X-KronLLM-Dropped-Params`. El costo va en la API nativa y en el historial: en un stream no se conoce al enviar cabeceras.
+- **`model`** es siempre un alias permitido. Nunca una URL ni una credencial.
+- **Errores** con la forma de OpenAI y códigos propios estables. Están en [integrar](integrar.md#rutas-y-errores). El texto original del proveedor no se reenvía: puede llevar datos de la cuenta.
+- **Los SDK de OpenAI repiten solos cualquier 5xx.** Lo que pudo cobrarse lleva `x-should-retry: false`, que el de Python respeta ([prueba](../tests/test_contract.py)).
+- **Cabeceras de respuesta:** hoy, `X-Request-Id`, `X-Correlation-Id` si se recibió uno válido y `X-KronLLM-Dropped-Params`. Llegarán `X-KronLLM-Model` y `X-KronLLM-Attempts`.
 
 ### Parámetros no admitidos
 
-Descartar un campo en silencio cambia resultados sin avisar; rechazarlo todo impide cambiar de modelo. Se distingue por efecto ([ADR-08](decisiones.md#adr-08)):
+Descartar un campo en silencio cambia resultados sin avisar; rechazarlo todo impide cambiar de modelo. Se distingue por efecto ([ADR-08](#adr-08)):
 
 | Tipo | Ejemplos | Por defecto |
 |---|---|---|
@@ -162,7 +242,7 @@ Cada alias puede endurecerlo a «rechazar siempre».
 
 ## Modelo canónico
 
-Un mensaje es una lista de bloques: texto, imagen, llamada, resultado, razonamiento, rechazo y opaco ([código](../protocol/model.py), [ADR-06](decisiones.md#adr-06)). Traducir devuelve siempre el resultado **y sus pérdidas**, con un efecto:
+Un mensaje es una lista de bloques: texto, imagen, llamada, resultado, razonamiento, rechazo y opaco ([código](../protocol/model.py), [ADR-06](#adr-06)). Traducir devuelve siempre el resultado **y sus pérdidas**, con un efecto:
 
 | Efecto | Significa | Qué hará el núcleo |
 |---|---|---|
@@ -181,6 +261,9 @@ Ida y vuelta con el **mismo** proveedor: el turno del asistente vuelve igual que
 | Instrucciones a mitad de la conversación | Igual | `contract` si el modelo no las admite | `contract` |
 | Una sola llamada a la vez | Igual | Igual | `contract` |
 | `strict` en una herramienta | Igual | Igual | `contract` |
+| Respuesta en JSON con esquema | Igual | Igual | Igual; `contract` con `strict`: ignora partes del esquema |
+| Respuesta en JSON sin esquema | Igual | `contract`: siempre lo exige | Igual |
+| Descripción de ese esquema | Igual | `context` | `context` |
 | `temperature`, `top_p` | Igual | `style`: retirados en la API `2026-10-21` | Igual |
 | `seed` | Igual | `style` | Igual |
 | Esfuerzo de razonamiento | Igual | `style` en `minimal` | `style` en `none` y `max` |
@@ -188,91 +271,102 @@ Ida y vuelta con el **mismo** proveedor: el turno del asistente vuelve igual que
 | Razonamiento de **otro** proveedor | `context` | `context` | `context` |
 | Límite de salida sin indicar | Igual | Obligatorio: lo pone el catálogo | Igual |
 
+Entre los que hablan Chat Completions también hay diferencias ([perfiles](../providers/profiles.py), [pruebas](../tests/test_sending.py)):
+
+| Se pide | OpenAI | Groq | Ollama | Otro compatible |
+|---|---|---|---|---|
+| `tool_choice` distinto de `auto`, `strict`, una sola llamada a la vez, imagen por dirección | Igual | Igual | `contract`: lo ignora | Igual: no se puede saber |
+| `tool_choice: none` | Igual | Igual | `context`: se envía sin herramientas | Igual |
+| Detalle de una imagen | Igual | Igual | `style` | Igual |
+| JSON con esquema, en streaming o con herramientas | Igual | `contract`: dice que no lo admite | Igual | Igual |
+| Descripción de ese esquema | Igual | Igual | `context`: no la lee | Igual |
+| Tamaño de los embeddings | Igual | `contract`: no lo documenta | Igual | Igual |
+
+**Groq** puede mezclar el razonamiento con el texto, entre `<think>` y `</think>`, en los modelos que lo hacen por defecto. Pedirlo aparte depende del modelo, así que queda para cuando haya [capacidades](#capacidades).
+
+**Si el modelo no admite `response_format`,** lo dice el proveedor: su 400 señala ese campo y sale como `unsupported_capability`, no como un rechazo cualquiera ([código](../providers/compatible.py)). Si no lo señala, sale como `provider_rejected`. Saberlo antes de enviar también es cosa de las capacidades.
+
 Al recibir, se declaran como `context` las citas de Gemini y las herramientas que ejecuta el proveedor. Hacia Chat Completions no caben una imagen generada ni los finales `paused`, `failed` y `other`: son un error, no un `stop` falso.
 
-**Consumo.** Anthropic no suma la caché a la entrada y Gemini no suma el razonamiento a la salida. En el canónico, los totales incluyen sus partes; lo no informado es desconocido.
+**Consumo.** Anthropic no suma la caché a la entrada y Gemini no suma el razonamiento a la salida. En el canónico, los totales incluyen sus partes, como piden las convenciones de OpenTelemetry; lo no informado es desconocido.
+
+**Nombres ajenos.** El campo o el código que escribe un cliente o un proveedor solo se repite en un error o un aviso si son letras y guiones bajos, 40 como mucho; si no, «desconocido». Una clave pegada donde no toca no llega a un registro ([prueba](../tests/test_canonical.py)).
 
 ## Proveedores
 
 Un adaptador traduce en los dos sentidos, clasifica errores y declara qué sabe hacer. No conoce organizaciones, claves de API, presupuestos ni la base de datos.
 
-```python
-class ProviderAdapter(Protocol):
-    protocol: str                                   # "anthropic-messages"
-    def operations(self) -> frozenset[Operation]: ...
-    def prepare(self, call: CanonicalCall, target: Target) -> UpstreamRequest: ...
-    def events(self, stream: ByteStream) -> AsyncIterator[CanonicalEvent]: ...
-    def classify(self, failure: UpstreamFailure) -> FailureKind: ...
-```
+El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien envía es [el núcleo](../gateway/attempt.py). Así la protección de red, los tiempos y los registros no dependen de cada adaptador. Hay uno, para lo compatible con OpenAI.
 
-El adaptador **prepara**; quien envía es el núcleo. Así la protección de red, los tiempos y los registros no dependen de cada adaptador.
+- **Un intento es una petición.** Aquí no se repite nada; el fallo dice de qué clase es y con eso se decidirá si se [reintenta](#qué-se-reintenta).
+- **Lo que rompe el contrato se rechaza antes de enviar,** sin gastar.
+- **Con un 200 empezado, todo fallo pudo cobrarse,** también una respuesta ilegible o con menos vectores que textos.
+- **El texto de error del proveedor no se guarda,** solo su código si son letras y guiones bajos.
+- **Salir de un stream corta la conexión** con el proveedor.
+- **Los embeddings** se piden en base64, que ocupa menos, salvo a un compatible desconocido. Se lee cualquiera de las dos formas.
 
-| Proveedor | Protocolo | Credencial | Etapa |
-|---|---|---|---|
-| Compatible con OpenAI, genérico | Chat Completions | Bearer o ninguna | 0.1 |
-| OpenAI | Chat Completions | Bearer | 0.1 |
-| Ollama | Perfil del compatible | Ninguna | 0.1 |
-| Anthropic | Messages, nativo | Clave | 0.2 |
-| Google Gemini | Nativo | Clave | 0.2 |
-| Azure OpenAI | Compatible, con rutas propias | Clave; Entra ID en 1.1 | 0.2 |
-| Mistral, DeepSeek, Groq, Hugging Face, vLLM, LM Studio | Perfiles del compatible | Bearer o ninguna | 0.2 |
-| Amazon Bedrock | Por decidir en T7-01: compatible o Converse | Clave de Bedrock o SigV4 | 1.1 |
-| Vertex AI | Gemini nativo | Cuenta de servicio | 1.1 |
-| Cohere | Nativo: chat, embeddings y rerank | Bearer | 1.1 |
+Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos y usan un **servidor simulado**. Con una credencial válida no se ha probado ninguno, ni con un Ollama real (P-04).
 
-Un **perfil** son datos: dirección, cabeceras y diferencias conocidas. Tres formas de añadir un proveedor, de menos a más trabajo:
+Tres formas de añadir un proveedor, de menos a más trabajo:
 
-1. **Desde la consola:** uno compatible con OpenAI, sin código.
-2. **Un perfil** en el repositorio: un archivo y su prueba de contrato.
-3. **Un adaptador externo:** paquete con el punto de entrada `kronllm.providers`, instalado en una **imagen derivada**. La consola nunca instala código.
+1. **Por configuración:** uno compatible con OpenAI, sin código.
+2. **Un perfil** en [providers/profiles.py](../providers/profiles.py): dirección y diferencias conocidas, y su prueba.
+3. **Un adaptador:** traducción propia. Uno externo se instala en una **imagen derivada**, nunca desde la consola.
 
 ## Capacidades
 
-Por **modelo y despliegue**, no por proveedor. Cada dato lleva procedencia:
+Por **modelo y destino**, no por proveedor. Cada dato dice de dónde sale: del catálogo de KronLLM, de una comprobación o de quien administra, que manda sobre los demás. **Lo desconocido no se trata como admitido.** Comprobar puede costar dinero: nunca es automático.
 
-| Procedencia | Significado |
-|---|---|
-| `catalog` | Viene con KronLLM, con fuente y fecha |
-| `probed` | Se comprobó contra ese despliegue, con fecha |
-| `operator` | Lo fijó quien administra. Manda sobre los demás |
-| `unknown` | Nadie lo sabe. **No se trata como admitido** |
-
-Cubre operaciones, modalidades de entrada y salida, herramientas, JSON Schema, streaming, ventana de contexto, salida máxima y parámetros aceptados. Comprobar puede costar dinero: la consola lo avisa y nunca es automático.
-
-**Ventana de contexto:** se estima antes de enviar y se rechaza lo que con seguridad no cabe. KronLLM no recorta ni resume mensajes: cambiaría lo que la aplicación pidió.
+La ventana de contexto se estima antes de enviar y se rechaza lo que con seguridad no cabe. KronLLM no recorta ni resume mensajes.
 
 ## Enrutado
 
-```mermaid
-flowchart LR
-  A[Alias] --> F1[Permitido para la clave]
-  F1 --> F2[Dentro de la frontera de datos]
-  F2 --> F3[Capaz de lo que se pide]
-  F3 --> F4[Sano y con cupo]
-  F4 --> E[Estrategia: prioridad, peso, costo, latencia]
-  E --> D[Orden de intentos]
-```
-
-Los filtros siempre van antes que la estrategia: ningún ahorro justifica un destino no permitido. La decisión y los descartes, con su motivo, quedan en el registro de la petición.
+Primero se filtra y después se elige: permitido para la clave, dentro de la [frontera de datos](#adr-10), capaz de lo que se pide, sano y con cupo. Ningún ahorro justifica un destino no permitido. La decisión y los descartes quedan en el registro.
 
 ### Qué se reintenta
 
 | Fallo | ¿Mismo despliegue? | ¿Otro despliegue? |
 |---|---|---|
 | No se llegó a conectar | Sí | Sí |
-| 429 momentáneo, 503, 529 | Sí, respetando `retry-after` | Sí |
-| 429 por tope de gasto, 401, 403 | No | Sí, y se alerta |
+| 429 momentáneo, 503, 529, 498 de Groq | Sí, respetando `retry-after` | Sí |
+| 429 por tope de gasto, 401, 402, 403 | No | Sí, y se alerta |
 | 500 o 502 recibido | No | Una vez |
-| Tiempo agotado o conexión cortada tras enviar: **pudo cobrarse** | No | Solo si el alias lo permite |
+| 408 o 504 recibido, tiempo agotado o conexión cortada tras enviar: **pudo cobrarse** | No | Solo si el alias lo permite |
 | 400, contenido rechazado | No | No |
 | Con contenido ya enviado al cliente | No | No |
 | Petición con herramientas que ejecuta el proveedor | Solo si no se llegó a conectar | Igual |
 
 - Dos reintentos como máximo por petición, en total, y siempre dentro del plazo del cliente.
+- **Espera:** exponencial y con azar completo: entre cero y `0,5 s × 2ⁿ`, 8 s como mucho. `retry-after` manda sobre ella; si no cabe en el plazo, no se espera: otro despliegue o error. Un 429 no se clasifica solo por su número.
+- **Repetir un 502 o un 504 en el mismo sitio, como hacen muchos clientes, puede pagar dos veces.** Por eso no se hace ([ADR-09](#adr-09)).
 - Cada intento se registra y se paga por separado.
-- **Frontera de datos** ([ADR-10](decisiones.md#adr-10)): cada despliegue es `local` o `external`. De local a externo no se pasa jamás salvo que el alias lo declare.
+- **Frontera de datos** ([ADR-10](#adr-10)): cada despliegue es `local` o `external`. De local a externo no se pasa jamás salvo que el alias lo declare.
 
-**Duplicados.** Con `Idempotency-Key`, una repetición mientras la primera sigue en curso recibe 409. Terminada, recibe el resultado si el proyecto guarda contenido y, si no, 409 con el identificador original. La misma clave con otro cuerpo es 422.
+### Tiempos límite
+
+Valores de partida, todavía fijos ([pruebas](../tests/test_server.py)). Serán ajustables por despliegue: un modelo local que tarde más de 2 minutos en cargar hoy falla en streaming.
+
+| Tiempo | Partida | Si vence |
+|---|---|---|
+| Conectar | 5 s | Se reintenta: no se envió nada |
+| Primer dato, solo con streaming | 120 s | Pudo cobrarse |
+| Entre datos, contando los de actividad | 60 s | Pudo cobrarse; si ya se envió contenido, error dentro del stream |
+| Total | 600 s | Igual |
+
+Sin streaming, el primer dato ya es la respuesta entera: solo la limita el total, que coincide con el que traen los SDK de OpenAI. Recibir la petición tiene su propio límite, de 60 s y 20 MiB.
+
+### Cortes
+
+Uno por despliegue. Cuenta por separado dos clases de fallo:
+
+| Clase | Qué cuenta |
+|---|---|
+| Disponibilidad | Sin conexión, 5xx, tiempos agotados |
+| Calidad | Un 200 vacío, con final `failed` o que incumple el JSON Schema pedido |
+
+- **No cuentan** un rechazo, una abstención, un final por longitud, un 400 ni una cancelación.
+- **Una sola clave no abre un corte para las demás:** bastaría un esquema imposible para dejar sin servicio a otra organización. Hacen falta fallos de varias claves; si vienen de una, el corte es solo suyo.
+- Un corte **desvía lo siguiente**; no repite lo ya cobrado.
 
 ## Costos y presupuestos
 
@@ -282,98 +376,306 @@ Los importes son decimales exactos, nunca coma flotante, y cada uno dice de dón
 2. **Liquidar** al terminar, con el consumo real.
 3. Una reserva abandonada caduca y se liquida como `estimated`.
 
-Niveles: organización, proyecto, aplicación, clave y usuario, con periodo diario o mensual en la zona horaria de la organización. Vale el más restrictivo. Un modelo sin precio no puede usarse bajo un presupuesto estricto.
-
-**Usuario** es quien entra en la consola o, en llamadas de una aplicación, el identificador opaco que esta envía. Ese identificador lo afirma la aplicación: sirve para repartir gasto, no para autorizar.
-
 ## Dominio
-
-```mermaid
-erDiagram
-  Organization ||--o{ Project : contiene
-  Organization ||--o{ Membership : agrupa
-  User ||--o{ Membership : tiene
-  Project ||--o{ Application : contiene
-  Application ||--o{ ApiKey : usa
-  Provider ||--o{ Credential : autentica
-  Provider ||--o{ Deployment : ofrece
-  Model ||--o{ Deployment : se_sirve_en
-  Model ||--o{ Capability : declara
-  Model ||--o{ PriceVersion : cuesta
-  Alias ||--o{ RouteTarget : apunta
-  Deployment ||--o{ RouteTarget : recibe
-  Project ||--o{ Alias : define
-  ApiKey ||--o{ RequestRecord : origina
-  RequestRecord ||--o{ Attempt : intenta
-  Budget ||--o{ Reservation : aparta
-```
 
 | Entidad | Reglas esenciales |
 |---|---|
-| **Organization**, **Project** | Existe siempre una de cada por defecto. Toda fila de cliente lleva `organization`, no nula, desde la primera migración |
-| **Application** | Identidad de servicio de un proyecto. No es una persona ni entra en la consola |
-| **ApiKey** | `kllm_<prefijo>_<secreto>`. Se enseña una vez; solo se guarda su hash. Alcances, alias permitidos, caducidad y límites. Rotar deja convivir dos durante un plazo |
-| **Provider** | De la instancia o de una organización. La dirección la fija un administrador, nunca una petición |
-| **Credential** | Cifrada. Se sustituye; no se vuelve a leer |
+| **Organization**, **Project** | Existe siempre una de cada por defecto. Toda fila de cliente lleva `organization`, no nula, desde la primera migración. Consultarla sin decir cuál es un error, también en producción ([código](../tenancy/scope.py)) |
+| **Application** | Identidad de servicio de un proyecto. No es una persona ni entra en la consola. Hoy es el nombre de la clave |
+| **ApiKey** | De un proyecto. Alias permitidos, caducidad y revocación; alcances y límites, después ([detalle](#claves-de-api)) |
+| **Provider** | De una organización; compartirlo entre varias se decidirá en E4. La dirección la fija un administrador, nunca una petición |
+| **Credential** | Una por proveedor, cifrada. Se sustituye; no se vuelve a enseñar |
 | **Deployment** | Un modelo en un proveedor con una credencial. Lleva frontera de datos, región y límites |
 | **Alias** | Nombre estable que usan las aplicaciones, con revisiones: publicar crea una y volver atrás es elegir otra |
 | **RequestRecord**, **Attempt** | Metadatos, consumo, costo y decisión. Nunca secretos; contenido, solo si el proyecto lo activa |
 | **PriceVersion** | Inmutable, con vigencia, moneda y origen |
 
-### Permisos
+## Identidad
 
-Una sola función decide y deniega por defecto. Los roles se conceden en una organización o en un proyecto.
-
-| Rol | Puede |
-|---|---|
-| `platform.owner` | Todo en la instancia. Siempre queda uno |
-| `platform.auditor` | Leer configuración y auditoría, sin secretos ni contenido |
-| `org.admin` | Proyectos, miembros, proveedores y presupuestos de su organización |
-| `project.admin` | Aplicaciones, claves y alias de su proyecto |
-| `project.member` | Playground y métricas de su proyecto |
-
-## Identidad y KronIAM
-
-| Quién | Cómo entra | Disponible |
-|---|---|---|
-| Primer propietario | Cuenta local, con código de instalación de un uso | 0.1 |
-| Equipo en la consola | OpenID Connect: KronIAM u otro | 0.4 |
-| Aplicación | Clave de API | 0.1 |
-| Persona, a través de una aplicación | Token de KronIAM con introspección y audiencia de KronLLM | 1.1 |
-| Servicio con `client_credentials` | Token de KronIAM | Cuando KronIAM publique su etapa E6 |
-
-KronLLM funciona completo sin KronIAM. Al integrarse, sigue su [contrato](https://github.com/Blandskron/KronIAM/blob/main/docs/guias/contrato.md): la persona es su `sub`, no su correo; un rol vale solo en la `organization` que lo acompaña; y `platform.owner` se concede en KronLLM, nunca por un rol recibido.
-
-## Integraciones
-
-El contrato es HTTP. Ningún proyecto necesita una biblioteca de BLANDSKRON.
-
-| Consumidor | Cómo | Qué deja de mantener |
-|---|---|---|
-| KronFlow | Cambiar dirección y clave en su cliente de Groq | Precios y credencial del proveedor |
-| KronDocs | Apuntar su opción `openai_compatible` | Cifrado de claves, SSRF y variantes por proveedor |
-| KronCode | Su proveedor «Custom» | Nada: sigue siendo local primero |
-| KronRAG, KronLearn, Agnara | API compatible; embeddings y, más adelante, rerank | Por revisar |
-| Otros lenguajes y frameworks | SDK de OpenAI con `base_url`, o HTTP | Credenciales, reintentos y costos |
-
-**MCP y A2A** quedan fuera del núcleo ([ADR-20](decisiones.md#adr-20)).
+Las aplicaciones entran con una clave de API; el propietario, con su cuenta local. Desde la 0.4, el equipo entra con OpenID Connect: KronIAM u otro. Con KronIAM se sigue su [contrato](https://github.com/Blandskron/KronIAM/blob/main/docs/guias/contrato.md): la persona es su `sub`, no su correo, y ser propietario de la instancia nunca llega de fuera.
 
 ## Observabilidad
 
-- **Métricas** Prometheus: latencia, tiempo hasta el primer token, errores por clase, intentos, cortes, tokens, costo y reservas. Etiquetas de baja cardinalidad: nunca clave, usuario ni petición.
-- **Trazas** OpenTelemetry: una de la petición y una por intento. Se propaga `traceparent` hacia dentro; hacia un proveedor externo, no.
-- **Registros** JSON, sin cuerpos, cabeceras de autorización ni URL con parámetros.
-- **Correlación:** `X-Request-Id` lo genera siempre KronLLM. El `X-Correlation-Id` recibido se valida, se guarda aparte y se devuelve.
-- **Salud:** `live` no toca nada externo. `ready` comprueba base, migraciones y clave maestra. La salud de un proveedor nunca hace fallar `ready`: reiniciar no lo arregla.
+### Registros
+
+`kronllm serve` escribe en la salida estándar una línea JSON por petición, al terminarla ([código](../core/logs.py), [pruebas](../tests/test_logs.py)). Las demás órdenes hablan con una persona y no la usan.
+
+```json
+{"time": "2026-12-28T10:15:03.120+00:00", "level": "INFO", "logger": "kronllm.request", "message": "petici\u00f3n", "request_id": "9f0c…", "method": "POST", "route": "/v1/chat/completions", "key": "kllm_4k2x…", "alias": "asistente", "stream": true, "status": 200, "duration_ms": 812.4}
+```
+
+- **Lista cerrada:** no se tacha lo sensible, se escribe solo lo que se sabe que no lo es. Quedan fuera la dirección pedida, las cabeceras, el modelo si no existe o la clave no puede usarlo, y la IP de quien llama, que es un dato personal.
+- **`key`** es la parte pública de la clave, la que enseña `kronllm keys list`.
+- **`code`** es el del [error](integrar.md#rutas-y-errores), también si llegó a mitad de un stream que empezó con 200. `client_closed` es que la aplicación se fue; sin nada enviado, con estado 499.
+- **De otra biblioteca** se anota dónde avisó, no su texto: puede citar contenido. De una excepción, su tipo y su sitio.
+- **No se anotan** las sondas que van bien. Una petición que ni siquiera es HTTP la rechaza Uvicorn, sin identificador.
+
+**Correlación:** `X-Request-Id` lo genera siempre KronLLM, va en toda respuesta y está en cada línea de esa petición. El `X-Correlation-Id` recibido se devuelve y se anota aparte si es hexadecimal con guiones, de 16 a 36 caracteres: un UUID o una traza de W3C. Otro se ignora, porque ahí cabría una clave.
+
+### Salud
+
+Sin clave ([código](../installation/health.py), [pruebas](../tests/test_server.py)).
+
+| Sonda | Mira | Úsala para |
+|---|---|---|
+| `/health/live` | Nada externo: `{"ok": true}` | Reiniciar |
+| `/health/ready` | Base, migraciones y clave maestra: 200, o 503 con `{"ok": false, "failing": ["database"]}`. También `migrations` y `master_key` | Enviar tráfico o avisar |
+
+Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas sondas seguidas comparten una lectura cada 2 segundos.
+
+### Auditoría
+
+`kronllm audit` escribe cada cambio administrativo, uno por línea en JSON y del más antiguo al más reciente ([código](../audit/services.py), [pruebas](../tests/test_audit.py)).
+
+| Hecho | Cuándo |
+|---|---|
+| `provider.create`, `provider.update`, `alias.create`, `alias.update` | Cambia de verdad: repetir `apply` no deja rastro |
+| `credential.set` | Se guarda una credencial. No dice cuál |
+| `api_key.create`, `api_key.revoke` | Con su parte pública |
+| `setup_code.issue`, `owner.create`, `owner.recover` | Con el identificador del propietario, no su correo |
+| `master_key.create`, `master_key.rotate`, `master_key.retire` | Con el identificador de la clave maestra |
+
+- **En la misma transacción que el cambio:** si no se puede anotar, no se cambia. El archivo de la clave maestra no es parte de la base: un corte justo al cambiarlo puede dejarlo sin su hecho.
+- **Solo se añade.** KronLLM no cambia ni borra un hecho; quien administra la base, sí podría.
+- **`actor`** es `terminal`, `setup_code` o, si nadie lo dijo, `unknown`. Quien ejecuta órdenes en el servidor no se identifica como persona.
+- **No caduca** todavía, y cambiar la base a mano no deja rastro.
+
+### Consumo
+
+Cada petición de chat o embeddings que llega a un alias deja una fila: alias, clave, proveedor, modelo, tokens, tiempo y resultado. Nunca el contenido ([código](../usage/services.py), [pruebas](../tests/test_usage.py)).
+
+| Orden | Enseña |
+|---|---|
+| `kronllm usage` | Peticiones, fallidas, tokens y tiempo medio por alias, de 30 días |
+| `kronllm usage --by key`, `--by provider` | Lo mismo por clave, o por proveedor y modelo |
+| `kronllm usage --days 7 --json` | Otro plazo, y para un programa |
+| `kronllm usage --each` | Cada petición, una por línea en JSON, con el `request_id` de su respuesta |
+
+- **Los tokens los dice el proveedor,** nunca la petición. Los que faltan son desconocidos, no cero: la columna `sin dato` cuenta en cuántas peticiones, y la suma no las incluye. Pasa si la petición falla, se corta o el proveedor no los informa.
+- **«Fallidas»** incluye las que abandonó la aplicación.
+- **No se cuentan** las que no llegan a un alias: sin clave, con un modelo desconocido o mal escritas. Están en el [registro](#registros).
+- **`first_ms`** es lo que tarda en empezar un stream; `duration_ms`, todo.
+- **Se escribe por lotes cada segundo** ([ADR-03](#adr-03)). Al apagar se guarda lo pendiente, con 5 segundos de margen; lo que no quepa se dice en el registro. Si el proceso muere de golpe se pierde lo último, un segundo más o menos.
+- **Sin costo** ni caducidad todavía.
+
+### Lo que falta
+
+- **Métricas y trazas,** en la 0.5, con etiquetas acotadas: nunca clave, usuario, petición ni contenido. Hacia un proveedor externo no se propaga `traceparent`.
 
 ## Imagen y despliegue
 
-| Entorno | Forma |
-|---|---|
-| Probar | Un contenedor, un volumen, SQLite. `127.0.0.1:8070` |
-| Un servidor | Compose con PostgreSQL y un proxy con TLS |
-| Kubernetes y nube | `gateway` con réplicas, `console` y `worker` aparte, PostgreSQL y Valkey gestionados |
+Un contenedor y un volumen, en `127.0.0.1:8070`. Con más de un proceso que escriba, PostgreSQL. Fuera del propio equipo, un proxy con TLS.
 
-La imagen sigue la de KronIAM: multietapa, bases fijadas por digest, usuario sin privilegios, `--read-only`, `amd64` y `arm64` probadas por separado, SBOM y procedencia firmada. Un proxy delante **no debe acumular** la respuesta, o romperá el streaming: la guía lo cubre.
+La imagen sigue la de KronIAM: multietapa, bases fijadas por digest, usuario sin privilegios, `--read-only`, `amd64` y `arm64` probadas por separado, SBOM y procedencia firmada. Un proxy delante **no debe acumular** la respuesta, o romperá el streaming.
 
 El puerto 8070 evita los que ya usan KronIAM y KronFlow (8000 a 8002, 8080, 8081 y 8090).
+
+## Decisiones
+
+Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aquí, con el motivo. **Revisar si** dice qué hecho obligaría a reabrirla. Lo que falta decidir está en el [roadmap](../ROADMAP.md#pendientes-del-propietario). Las decisiones 20 a 23, para después de la 1.0, están en la historia de Git.
+
+### ADR-01
+
+**Monolito modular en una imagen, con papeles de proceso.**
+
+- **Porque** la promesa es instalar con un contenedor. Los papeles `gateway`, `console` y `worker` dan el aislamiento de una separación en servicios sin su red, sus contratos internos ni sus despliegues.
+- **Descartado:** microservicios; una consola en otra imagen.
+- **Coste:** en `all`, una consulta pesada de la consola compite con las peticiones. Por eso producción separa papeles.
+- **Revisar si** una medición muestra que los planos necesitan lenguajes o ritmos de publicación distintos.
+
+### ADR-02
+
+**Django 5.2 LTS para el plano de control; FastAPI para el de datos.** Se construye así desde la 0.1; la medida T0-05 lo confirma o lo cambia antes de la 1.0. Dejó de frenar la 0.1 el 2026-12-26: el framework solo vive en `gateway`, y esperar dejaba sin servidor a todo lo demás.
+
+| Opción | A favor | En contra |
+|---|---|---|
+| Solo Django | Un framework, un OpenAPI | Un middleware síncrono ocupa un hilo por stream. El plano de datos arrastra sesiones, CSRF y plantillas que no usa |
+| Solo FastAPI | Un framework, asíncrono | Rehacer consola, formularios, migraciones y permisos que KronIAM ya resolvió |
+| **Los dos, sobre un solo dominio** | Cada plano usa lo adecuado; el expuesto no contiene rutas de administración | Dos frameworks que actualizar y dos esquemas OpenAPI |
+
+- **Porque** los planos difieren en lo que importa: conexiones largas frente a formularios, claves frente a sesiones, público frente a privado.
+- **Límite:** FastAPI solo aparece en `gateway`. `core`, `protocol`, `providers` y `routing` no importan ningún framework, así que cambiarlo afecta a un módulo.
+- **Python 3.14**, como KronIAM.
+- **Lo sirve `uvicorn`,** en un solo proceso y con `h11`, que ya venía con `httpcore2`. FastAPI y él añaden Starlette, Pydantic y Click. Sin su registro de accesos: copia la dirección entera, y hay quien pone ahí la clave.
+- **Revisar si** T0-05 muestra que Django asíncrono, sin middleware, queda a menos de un 20 % de CPU por stream: entonces gana la opción de un solo framework.
+
+### ADR-03
+
+**SQLite para probar, PostgreSQL en producción.** PostgreSQL es obligatorio con más de un proceso que escriba.
+
+- **Porque** elimina el segundo contenedor en la primera prueba, igual que en KronIAM.
+- **Coste:** la suite corre en los dos motores. Ninguna regla de seguridad depende de funciones de PostgreSQL.
+- **Límite:** SQLite admite una escritura a la vez. El consumo se escribe por lotes; las reservas de presupuesto, no.
+
+### ADR-04
+
+**Redis o Valkey solo con varias réplicas de `gateway`.** Hasta entonces, límites y cortes viven en memoria y los presupuestos en la base.
+
+- **Porque** un solo proceso no necesita compartir nada. Obligar a instalarlo duplica los servicios de quien empieza.
+- **Consecuencia:** arrancar una segunda réplica sin él **falla con una explicación**. No se aplican límites multiplicados en silencio.
+- **Los presupuestos siempre van a la base:** son dinero y deben sobrevivir a un reinicio.
+
+### ADR-05
+
+**Adaptadores propios sobre `httpcore2`. Ni LiteLLM ni los SDK de los proveedores.**
+
+- **Porque** el adaptador es el producto: decide qué se pierde al traducir. KronCode llegó a lo mismo por tamaño y auditoría. LiteLLM trae 27 dependencias directas y en 2026 sufrió dos versiones maliciosas en PyPI y una [inyección SQL sin autenticar](https://github.com/BerriAI/litellm/security/advisories/GHSA-r75f-5x8p-qvmc).
+- **`httpcore2` y no `httpx`,** como decía esta decisión hasta el 2026-12-26. Es la capa de conexiones de [`httpx2`](https://github.com/pydantic/httpx2), la continuación de `httpx` que mantiene Pydantic. Permite comprobar la IP al abrir la conexión por una interfaz pública, y conserva el nombre en la URL: cambiarlo por la IP haría que dos servidores con la misma compartieran una conexión validada para uno solo. Solo la usa [core/net.py](../core/net.py).
+- **Coste de bajar un nivel:** las cabeceras y los errores los escribe KronLLM. Arrastra `anyio`, `h11`, `idna` y `truststore`; esta última no se usa.
+- **Descartados los SDK:** cada uno trae sus reintentos, tiempos y cliente HTTP, que chocarían con los nuestros y ocultarían intentos cobrados.
+- **Coste:** hay que seguir los cambios de cada proveedor. Lo acotan los perfiles, las pruebas de contrato con respuestas grabadas y una ejecución periódica contra las API reales.
+- **Excepción:** firmas y tokens (SigV4, cuentas de servicio) usan la biblioteca oficial del proveedor. Criptografía propia, no.
+- **Revisar si** mantener un adaptador cuesta más que todos los demás juntos.
+
+### ADR-06
+
+**Modelo canónico propio, por bloques de contenido, con extensiones opacas.** Ni Chat Completions ni Responses son el formato interno.
+
+- **Porque** Chat Completions no expresa razonamiento firmado, citas ni puntos de caché. Con herramientas, Anthropic exige devolver los bloques de razonamiento intactos: perderlos rompe la conversación.
+- **Cómo:** mensajes formados por bloques tipados (texto, imagen, audio, llamada, resultado, razonamiento). Lo que solo entiende un proveedor viaja en `extensions["<origen>"]`, sin interpretar, y solo vuelve a ese origen. Cada adaptador toma de ahí una **lista cerrada** de claves: el dato pasa por manos del cliente y no debe colar campos en la petición ([ADR-19](#adr-19)).
+- **En la API compatible**, van en un campo adicional del mensaje, `kronllm`, con una huella del texto visible: si la aplicación editó el mensaje, se descartan y se avisa. El SDK de OpenAI para Python lo devuelve intacto ([prueba](../tests/test_contract.py)); los de otros lenguajes, sin probar. Un cliente que no lo devuelva sigue funcionando, sin ese razonamiento.
+- **Descartado:** Responses como formato interno: aún es una especificación joven y muchos proveedores solo ofrecen su variante sin estado.
+- **Validado en T0-06, en parte:** [tabla de pérdidas](#modelo-canónico), con ejemplos publicados por los proveedores y los tipos de sus SDK. **Ningún modelo real ha aceptado aún una firma devuelta**: faltan cuentas de prueba (P-04).
+- **Cambiar de proveedor a mitad de un turno con herramientas** funciona, pero el modelo nuevo no ve el razonamiento anterior. Gemini exige una firma y se le envía la que Google documenta para historiales ajenos, y que desaconseja salvo necesidad.
+- **Por decidir en T2-07:** Google llama *legacy* a `generateContent` y recomienda su Interactions API, que guarda las conversaciones salvo `store: false`. Sus pasos parecen caber en estos bloques; es una lectura, no una prueba.
+
+### ADR-07
+
+**`/v1` compatible con OpenAI para las aplicaciones; `/api/v1` para administrar.**
+
+- **Porque** es lo que ya hablan los SDK, los frameworks y los proyectos Kron: no hay que aprender nada nuevo ni instalar una biblioteca propia.
+- **Una clave de aplicación nunca abre `/api/v1`**, aunque su dueño sea administrador.
+- **Aplazada** la API nativa, que diría ruta y costo: después de la 1.0, si alguien la pide.
+
+### ADR-08
+
+**Capacidades por modelo, con procedencia, y nada descartado en silencio.** Detalle en [arquitectura](#capacidades).
+
+- **Porque** los proveedores ignoran campos sin avisar, y dentro de uno mismo unos modelos rechazan lo que otros aceptan.
+- **Lo desconocido no se supone:** un modelo local nuevo empieza sin herramientas ni imágenes hasta que se comprueba o alguien lo declara.
+- **Descartado:** preguntar al proveedor en cada arranque; copiar el catálogo de otro proyecto sin fecha ni origen.
+
+### ADR-09
+
+**Solo se reintenta lo que con seguridad no se cobró; lo dudoso se declara.** Tabla en [arquitectura](#qué-se-reintenta).
+
+- **Porque** repetir tras un tiempo agotado puede pagar dos veces la misma respuesta.
+- **Un solo sitio reintenta:** el núcleo. Los adaptadores no.
+- **Coste:** más errores visibles con proveedores lentos. El alias puede aceptarlo con un ajuste explícito.
+- **Un corte se dice dentro del stream.** El SDK de OpenAI da por buena una respuesta que termina sin `finish_reason` ([prueba](../tests/test_contract.py)): cerrar la conexión sin más escondería el fallo.
+
+### ADR-10
+
+**Un modelo local nunca pasa a uno externo sin decirlo.**
+
+- **Porque** quien elige un modelo local suele hacerlo para que sus datos no salgan. KronCode ya lo prohíbe por contrato.
+- **Cómo:** `local` o `external` es un dato obligatorio del despliegue. Un alias que mezcle los dos exige activar «puede salir», y la consola lo muestra siempre.
+- `local` lo declara quien administra: KronLLM no puede saber qué hay detrás de una dirección privada.
+
+### ADR-11
+
+**Presupuestos con reserva previa y costo con procedencia.** Detalle en [arquitectura](#costos-y-presupuestos).
+
+- **Porque** comprobar el gasto después deja que cien peticiones simultáneas lo superen todas.
+- **Coste:** una escritura por petición con presupuesto, y reservas mayores que el gasto final. Sin `max_tokens` se reserva el máximo configurado del alias.
+- **Límite declarado:** es un control, no una factura. La factura es la del proveedor.
+
+### ADR-12
+
+**Los prompts y las respuestas no se guardan salvo que un proyecto lo active.**
+
+- **Porque** es el dato más sensible y casi nadie lo necesita para operar.
+- **Al activarlo:** plazo de retención obligatorio, cifrado, permiso propio para leerlo y auditoría de cada lectura. Nunca en registros ni trazas.
+- **Consecuencia:** sin él no hay repetición de respuestas ni datasets a partir de tráfico real.
+
+### ADR-13
+
+**Credenciales cifradas con AES-256-GCM y clave maestra fuera de la base; claves de API solo como hash.**
+
+- **Cifrado** con `cryptography`, clave por propósito derivada con HKDF y contexto autenticado: tabla, fila, campo y organización. Un cifrado copiado a otra fila no se abre. En una credencial, el campo es la dirección del proveedor: cambiarla en la base tampoco sirve para enviarla a otro servidor.
+- **Claves de API:** SHA-256. Basta porque las genera KronLLM con al menos 256 bits aleatorios; un hash lento añadiría latencia sin proteger más.
+- **La clave maestra** nace en el volumen, al instalar, o se monta como secreto. Nunca se crea otra al no encontrarla. Se puede rotar. Sin ella, una copia de la base no revela credenciales y **tampoco se recupera**: la guía de copia lo dice primero.
+- **Gestores externos** (Vault y los de cada nube): después de la 1.0, tras la misma interfaz.
+
+### ADR-14
+
+**Organización y proyecto por defecto desde la primera migración**, con clave no nula.
+
+- **Porque** añadir el aislamiento después reescribe todas las tablas y deja consultas sin filtrar.
+- La consola no los enseña mientras solo exista uno de cada.
+- **Descartado:** una base o un esquema por cliente.
+
+### ADR-15
+
+**Una cuenta local para arrancar; OpenID Connect para los equipos.** KronIAM es la opción recomendada, no un requisito.
+
+- **Porque** segundo factor, passkeys, invitaciones y recuperación ya están en KronIAM. Repetirlos aquí crearía un segundo sistema de identidad.
+- **Consecuencia:** sin OIDC no hay segundo factor. La consola lo advierte y la guía de producción exige OIDC o red privada.
+- **El propietario local permanece** como acceso de emergencia si cae el proveedor de identidad.
+- **La contraseña se guarda con scrypt**, el de Django: N=2¹⁴, r=8, p=5, una de las opciones de [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), leída el 2026-12-23. Argon2id es su primera elección, pero añade una dependencia para proteger una sola cuenta. Si se cambia, Django recalcula la huella al entrar.
+- **Se usa `django.contrib.auth`** para sesión y contraseñas. Trae tablas de permisos y grupos que quedan vacías de uso: aquí los permisos los decide `access`.
+- **Descartado:** depender de KronIAM para arrancar; importar su código como biblioteca.
+
+### ADR-16
+
+**Tareas en la base, con un papel `worker`. Sin Celery.**
+
+- **Porque** lo periódico (retención, caducidad de reservas, sondas, alertas) es poco y tolera segundos. LiteLLM documenta el problema contrario: cada proceso registraba sus propias tareas.
+- **Cómo:** una fila con arrendamiento elige un solo `worker` activo. Los trabajos se toman con bloqueo de fila y son idempotentes.
+- **Revisar si** los trabajos por lotes, después de la 1.0, superan lo que PostgreSQL maneja con holgura, medido.
+
+### ADR-17
+
+**KronDesignSystem como copia local detrás de piezas propias**, igual que KronIAM: versión exacta con hash, sin CDN, Node ni npm en la imagen.
+
+- **Coste:** es una versión alfa y no tiene gráficas. Las de la consola serán SVG generado en el servidor, con tabla equivalente.
+- **Sin SPA.** El playground necesita JavaScript para el streaming; el resto de la consola funciona sin él.
+
+### ADR-18
+
+**Apache-2.0, con la marca fuera de la licencia.** Por confirmar (P-01).
+
+- **Porque** es la de KronIAM, KronFlow y Agnara, y concede patentes de forma expresa, útil en infraestructura que otros integran. KronDocs, KronPlan y KronDesignSystem usan MIT, compatible.
+- **Sin funciones de pago** escondidas en el código: seguridad, permisos y auditoría no se reservan.
+
+### ADR-19
+
+**La petición no elige destino, credencial ni política. No hay passthrough genérico.**
+
+- **Porque** es el patrón que más se repite en los [avisos de LiteLLM](https://github.com/BerriAI/litellm/security/advisories): una URL, una credencial o un ajuste interno aceptados en el cuerpo.
+- **Consecuencia:** un campo desconocido en `/v1` se rechaza o se ignora con aviso; nunca llega a configuración interna.
+- **Coste:** una función nueva de un proveedor no se puede usar hasta que su adaptador la admita.
+
+### ADR-24
+
+**Se instala sin pantalla: un archivo y la terminal. La consola viene después.**
+
+- **Porque** quien integra KronLLM suele ser un agente, y un asistente en el navegador lo deja parado. Una persona también gana: el archivo se revisa y se guarda con el proyecto.
+- **Cómo:** `kronllm.toml` declara proveedores y alias; `kronllm apply` lo aplica, y repetirlo no cambia nada. `kronllm keys create` escribe la clave, y solo la clave, para guardarla sin enseñarla.
+- **El archivo nunca contiene una credencial,** solo la ruta donde está. Así puede ir al repositorio.
+- **Todo o nada,** en una transacción. Lo que el archivo no nombra no se borra: `apply` lo dice, porque un alias olvidado sigue respondiendo.
+- **`apply` no llama al proveedor;** lo hace `kronllm doctor`, que solo pide la lista de modelos. Así se puede instalar sin red.
+- **Quién puede:** quien ejecuta órdenes en el servidor, como en `create-owner`. No hace falta propietario hasta que exista la consola.
+- **Sin propietario también hay algo que perder:** `migrate` no repone una clave maestra perdida si ya hay credenciales ([prueba](../tests/test_catalog.py)).
+- **TOML** porque lo lee la biblioteca estándar de Python; YAML añadiría una dependencia.
+- **Coste:** hay dos formas de cambiar lo mismo. Usan los mismos servicios, y la consola enseñará qué viene del archivo.
+- **Decidido** el 2026-12-26. Antes, la 0.1 exigía la consola.
+
+### Hechos de los proveedores
+
+Leídos en su documentación el 2026-12-23, salvo que se diga otra fecha. Compruébalos otra vez antes de programar contra ellos.
+
+| Hecho | Consecuencia | Fuente |
+|---|---|---|
+| Anthropic declara que su capa compatible con OpenAI es para probar, no para producción. Ignora `reasoning_effort`, `seed` y `strict` | Adaptador nativo | [compatibilidad](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) |
+| Su API `2026-10-21` retira `temperature`, `top_p` y `top_k`: enviarlos es un 400 | El adaptador declara la pérdida | [versiones](https://platform.claude.com/docs/en/api/versioning) |
+| Con herramientas, el razonamiento debe volver exactamente como llegó | Bloques opacos en el canónico | [errores](https://platform.claude.com/docs/en/api/errors) |
+| Ese razonamiento está ligado a la cuenta y a lo que lo precede | Una conversación conserva su destino; nada reescribe el historial | [razonamiento conservado](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking) |
+| Mientras razona en silencio llegan eventos sin texto; descartarlos provoca tiempos agotados | Se reenvían como actividad | [bloques](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) |
+| Un 429 puede ser momentáneo o un tope de gasto. Un stream puede fallar después de un 200 | Se clasifica el error, no su número | [errores](https://platform.claude.com/docs/en/api/errors) |
+| Gemini 3 y 4 dan 400 si falta la firma de una llamada del turno en curso. Google llama *legacy* a `generateContent` | Firmas en su bloque exacto; protocolo por decidir en T2-07 | [firmas](https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true), [índice](https://aistudio.google.com/llms.txt) |
+| DeepSeek devuelve el razonamiento en `reasoning_content`; vLLM lo renombró a `reasoning` | El nombre del campo es un dato del perfil | [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode), [vLLM](https://github.com/vllm-project/vllm/blob/main/docs/features/reasoning_outputs.md) |
+| La caché es automática en OpenAI y Gemini; en Anthropic hay que pedirla, y escribirla cuesta más que no usarla | Apagada por defecto donde hay que pedirla. El precio distingue lectura y escritura | [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching), [Gemini](https://ai.google.dev/gemini-api/docs/caching), [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
+| Ollama ofrece un subconjunto de la API de OpenAI | Primer proveedor: se prueba sin cuenta ni gasto | [compatibilidad](https://docs.ollama.com/api/openai-compatibility) |
+| Ollama ignora `tool_choice`, `parallel_tool_calls`, `strict` y las imágenes por dirección, sin avisar (2026-12-27) | Se declara antes de enviar | [campos que lee](https://github.com/ollama/ollama/blob/main/openai/openai.go) |
+| En OpenAI, un 429 con `credit_balance_exhausted` o `…_spend_limit_exceeded` no se arregla esperando (2026-12-27) | Se clasifica aparte de un 429 momentáneo | [errores](https://platform.openai.com/docs/guides/error-codes) |

@@ -1,0 +1,208 @@
+# Integrar KronLLM en un proyecto
+
+Manual para el agente, o la persona, que conecta **otro** proyecto a KronLLM. Para cambiar KronLLM, lee [AGENTS.md](../AGENTS.md).
+
+> **Hoy funciona desde el repositorio, no desde la imagen publicada.** La `0.0.0`, que también es `latest`, solo responde a `--version` y `--help`. Con el código clonado puedes [ponerlo en marcha](#1-poner-en-marcha-kronllm) para desarrollar. Se ha probado con proveedores **simulados**, todavía con ninguno real: díselo al usuario, y no lo uses en producción antes de la [0.1](../ROADMAP.md#e1-un-agente-lo-integra).
+
+## 0. Comprobar qué hay
+
+```bash
+docker run --rm blandskron/kronllm:latest --version
+```
+
+| Responde | Qué hacer |
+|---|---|
+| `kronllm 0.0.0` | Usa el repositorio, como dice el paso 1. Si no puedes clonarlo, haz solo el paso 2, contra Ollama o el proveedor que ya use el proyecto |
+| `0.1.0` o posterior | Este manual se ha quedado antiguo: usa el de esa versión |
+
+## 1. Poner en marcha KronLLM
+
+Hacen falta [uv](https://docs.astral.sh/uv/), el repositorio clonado y una carpeta vacía para los datos, fuera del proyecto. Ejecuta todo desde la carpeta de KronLLM.
+
+**Escribe `kronllm.toml`** con los proveedores y los alias. Un alias es el nombre que usará la aplicación como modelo:
+
+```toml
+[providers.nube]
+kind = "groq"
+credential_file = "C:/secretos/groq"   # el archivo que contiene la clave, nunca la clave
+
+[providers.casa]
+kind = "ollama"
+base_url = "http://localhost:11434/v1"
+
+[aliases.asistente]
+provider = "casa"
+model = "llama3.2"
+```
+
+| Campo | Qué es |
+|---|---|
+| `kind` | `openai`, `groq`, `ollama` u `openai-compatible` |
+| `base_url` | Obligatoria en los dos últimos. Suele acabar en `/v1` |
+| `credential_file` | Obligatorio en los dos primeros. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
+| `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
+
+- **La clave la guarda el usuario en ese archivo,** fuera del repositorio. No se la pidas en la conversación.
+- Las rutas van con `/`, también en Windows. Un nombre con punto va entre comillas: `[aliases."gpt-4.1"]`.
+- Lo que esté en tu equipo o en tu red, como Ollama, se autoriza con `KRONLLM_PRIVATE_PROVIDERS`.
+
+**Define el entorno.** En PowerShell, `$env:KRONLLM_DATA_DIR = "C:/kronllm"`:
+
+```bash
+export KRONLLM_DATA_DIR=/ruta/absoluta/a/la/carpeta
+export KRONLLM_PRIVATE_PROVIDERS=localhost:11434
+```
+
+**Ejecuta,** en este orden:
+
+```bash
+uv run kronllm migrate                          # prepara la base de datos y la clave maestra
+uv run kronllm apply --file ruta/kronllm.toml   # sin --file, el de la carpeta actual
+uv run kronllm keys create app > ruta/clave     # escribe la clave, y solo la clave
+uv run kronllm doctor --json                    # qué falla y cómo arreglarlo
+uv run kronllm serve                            # atiende en http://127.0.0.1:8070/v1
+```
+
+- **Si algo falla, ejecuta `doctor`** y haz lo que diga `fix`. `"ok": true` significa que una aplicación con clave puede recibir respuesta en cuanto `serve` esté en marcha. [Todos los códigos](arquitectura.md#diagnóstico).
+- **Para cambiar algo,** edita el archivo y repite `apply`. No hay que reiniciar. Repetirlo sin cambios no hace nada.
+- **Quitar algo del archivo no lo borra:** `apply` avisa de lo que sigue registrado.
+- La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii ruta/clave`.
+
+## 2. Preparar el proyecto
+
+El objetivo: **una sola dirección, una clave y un nombre de modelo, leídos del entorno.** Sirve hoy y no ata el proyecto a KronLLM.
+
+**Busca** dónde se llama a un modelo:
+
+```bash
+git grep -nIiE "openai|anthropic|groq|gemini|ollama|chat/completions|/v1/embeddings"
+```
+
+**Elige** según lo que encuentres:
+
+| El proyecto… | Haz |
+|---|---|
+| No usa ningún modelo | Añade el SDK de OpenAI de su lenguaje y un único módulo que lo llame |
+| Usa un SDK de OpenAI o un framework compatible | Cambia solo la configuración: [tabla](#dónde-se-cambia-la-dirección) |
+| Llama por HTTP a `…/chat/completions` | Saca la dirección a una variable |
+| Usa el SDK propio de Anthropic o Gemini | Pásalo a Chat Completions solo si el usuario lo acepta: se pierden funciones propias de ese proveedor |
+| Ya tiene varios proveedores y una opción «compatible con OpenAI» | No toques código: usa esa opción |
+
+**Define** las tres variables. Si el proyecto ya tiene las suyas, respeta sus nombres:
+
+| Variable | Directo a Ollama | Con KronLLM |
+|---|---|---|
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | `http://localhost:8070/v1`, o `http://kronllm:8070/v1` desde otro contenedor |
+| `LLM_API_KEY` | Cualquier texto: Ollama no la mira | `kllm_…` |
+| `LLM_MODEL` | Un modelo descargado | Un alias, como `asistente` |
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"])
+answer = client.chat.completions.create(
+    model=os.environ["LLM_MODEL"],
+    messages=[{"role": "user", "content": "Hola"}],
+)
+```
+
+### Dónde se cambia la dirección
+
+Comprobado en el repositorio de cada uno el 2026-12-26. Sin probar todavía contra KronLLM.
+
+| SDK | En el código | Por entorno |
+|---|---|---|
+| [Python](https://github.com/openai/openai-python) | `OpenAI(base_url=…)` | `OPENAI_BASE_URL` |
+| [JavaScript y TypeScript](https://github.com/openai/openai-node) | `new OpenAI({ baseURL })` | `OPENAI_BASE_URL` |
+| [Java](https://github.com/openai/openai-java) | `baseUrl` | `OPENAI_BASE_URL` |
+| [.NET](https://github.com/openai/openai-dotnet) | `Endpoint` en las opciones del cliente | — |
+| [Go](https://github.com/openai/openai-go) | `option.WithBaseURL(…)` | `OPENAI_BASE_URL` |
+| [LangChain](https://github.com/langchain-ai/langchain) | `ChatOpenAI(base_url=…)` | `OPENAI_API_BASE` |
+
+**Go exige HTTPS** salvo en `localhost`, y ahí pide `option.WithUnsafeAllowHTTP()`. Entre contenedores, `http://kronllm:8070` no le vale: hace falta un proxy con TLS.
+
+## 3. Ceñirse al contrato
+
+Lo que se salga de aquí se rechaza con un error; no se ignora en silencio. Una [prueba](../tests/test_docs.py) comprueba que esta lista es la del código.
+
+**Campos admitidos:** `model`, `messages`, `tools`, `tool_choice`, `parallel_tool_calls`, `stop`, `seed`, `max_completion_tokens`, `max_tokens`, `temperature`, `top_p`, `reasoning_effort`, `response_format`, `stream`, `stream_options`.
+
+- **No se admiten** `n`, `user`, `store` ni `metadata`. Si el proyecto los envía, anótalo.
+- **`model` es un alias.** No escribas en el código el nombre real de un modelo.
+- **Las herramientas las ejecuta la aplicación.** KronLLM solo transporta la llamada.
+- **El campo `kronllm`** de un mensaje del asistente se devuelve intacto en el turno siguiente. Si se pierde, la conversación sigue, sin el razonamiento anterior.
+
+### Respuestas en JSON
+
+`response_format` admite `{"type": "json_object"}`, que da un objeto cualquiera, y `{"type": "json_schema", "json_schema": {"name": …, "schema": …}}`, que sigue tu esquema. Con `"strict": true`, OpenAI y Groq lo garantizan o rechazan la petición. KronLLM lo transporta, pero **no comprueba la respuesta**.
+
+- **Di en los mensajes que quieres JSON.** OpenAI rechaza `json_object` si no aparece esa palabra, y Groq pide lo mismo.
+- **Valida lo que llega.** Si `finish_reason` es `length`, el JSON está cortado; si hay `refusal`, no hay JSON.
+- **Si el modelo no puede,** 400 `unsupported_capability`. Prueba `json_object`, simplifica el esquema o pide un alias de otro modelo.
+- **Con Groq,** `json_schema` no va con streaming ni con herramientas. Sin `strict`, puede dar 400 `provider_rejected` si el modelo se aparta del esquema.
+- **Con Ollama,** los modelos que ejecuta en su nube no lo admiten, y KronLLM no los distingue: puede que no avise.
+
+Comprobado en la documentación de [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs), [Groq](https://console.groq.com/docs/structured-outputs) y [Ollama](https://github.com/ollama/ollama/blob/main/docs/capabilities/structured-outputs.mdx) el 2026-12-28. Sin probar con cuentas reales.
+
+### Rutas y errores
+
+Es lo que responde el servidor del repositorio ([pruebas](../tests/test_server.py)); la imagen publicada aún no lo trae.
+
+`GET /v1/models`, `POST /v1/chat/completions` y `POST /v1/embeddings`, con `Authorization: Bearer kllm_…`. En embeddings se admiten `model`, `input` (un texto o hasta 2048), `dimensions` y `encoding_format`. El cuerpo es `application/json`, de 20 MiB como mucho.
+
+Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
+
+| `code` | HTTP | Qué hacer |
+|---|---|---|
+| `invalid_api_key` | 401 | Revisar `LLM_API_KEY` |
+| `model_not_found` | 404 | Usar un alias de `/v1/models`: ese no existe o la clave no puede usarlo |
+| `unsupported_parameter`, `invalid_request` | 400 | Corregir el campo que dice `param` |
+| `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido; el mensaje dice qué |
+| `request_too_large`, `unsupported_media_type`, `request_timeout` | 413, 415, 408 | Corregir el envío |
+| `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |
+| `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
+| `provider_interrupted`, `provider_failed` | 502 | **Pudo cobrarse.** No lo repitas sin que lo decida una persona |
+| `provider_quota`, `provider_credential`, `provider_model_not_found`, `provider_blocked`, `credential_unreadable` | 502; el último, 503 | Lo arregla quien administra KronLLM |
+| `unavailable`, `internal_error` | 503, 500 | Fallo de KronLLM |
+
+- **Un stream puede fallar después de un 200.** Entonces llega un `error` dentro y no llega `[DONE]`. El SDK de OpenAI para Python lo lanza como excepción.
+- **`x-should-retry: false`** acompaña a lo que no conviene repetir. El SDK de Python lo respeta; si llamas por HTTP, respétalo tú.
+- **`x-kronllm-dropped-params`** dice qué se omitió porque ese modelo no lo admite.
+- **`x-request-id`** va en toda respuesta. Anótalo al registrar un error: con él, quien administra KronLLM encuentra la petición en la salida de `serve`. En el SDK de Python es `error.request_id`.
+- **`x-correlation-id`,** si la aplicación envía un UUID o una traza hexadecimal, se devuelve y se anota al lado.
+
+Sin clave, `GET /health/live` dice si KronLLM responde y `GET /health/ready`, si está listo o qué le falla. Ninguna mira a los proveedores: para eso está `doctor`.
+
+`kronllm usage` suma los tokens de cada alias, y `kronllm usage --each` enseña cada petición con su `x-request-id`.
+
+## 4. Reglas
+
+1. **La clave vive en el servidor.** Nunca en el navegador, en una app móvil, en el repositorio ni en tu respuesta al usuario.
+2. Pon las variables en `.env.example` **sin valores**, y comprueba que `.env` está en `.gitignore`.
+3. **No mandes fuera lo que el proyecto retiene.** Si exige consentimiento antes de usar un proveedor externo, esa condición se queda en la aplicación.
+4. **Deja vuelta atrás:** el camino anterior debe volver cambiando variables, sin tocar código.
+5. No borres las pruebas ni el modo sin modelo que ya tenga el proyecto.
+
+## 5. Dar por terminado
+
+- [ ] Una llamada real devuelve texto. Si usa streaming, los trozos llegan de uno en uno.
+- [ ] Con una clave incorrecta, la aplicación da un error claro y no se cuelga.
+- [ ] Las pruebas del proyecto pasan.
+- [ ] `git diff` no contiene ninguna clave.
+- [ ] El usuario sabe qué variables rellenar, qué se probó de verdad y contra qué proveedor.
+
+## Proyectos Kron
+
+Leído en su código el 2026-12-26. **Ninguno está conectado todavía**; cambiarlos necesita permiso en su repositorio.
+
+| Proyecto | Dónde | Qué cambia | Bloqueo |
+|---|---|---|---|
+| **KronLearn** | `backend/shared/kronlearn_shared/ai/` y `deploy/docker-compose.yml` | Solo entorno: `LLM_PROVIDER=openai_compatible`, `LLM_BASE_URL`, `LLM_API_KEY` y `LLM_MODEL` | Ninguno conocido. Su modo JSON envía `json_object`, que ya se admite ([prueba](../tests/test_server.py)) |
+| **KronDocs** | `RagDocsChat` y `AgentOrchestrator`, en `backend/` | Los dos ya saben usar `openai_compatible`, con `allow_local` para una dirección privada. Falta poder elegirlo | Código: `backend/WorkspaceControl/app/interfaces/api/routes/integrations_routes.py` solo acepta `groq` y `ollama` como proveedor activo |
+| **KronFlow** | `backend/agent/app/infrastructure/llm/groq.py` | Código: la dirección de Groq está fija, y su prueba la comprueba | Costo: su tabla de precios no conoce los alias y daría «desconocido» |
+
+- **KronLearn** descarta `openai_compatible` si el estudiante no aceptó el uso de IA externa. **No declares KronLLM como `ollama` para evitarlo:** un alias puede acabar en un proveedor externo.
+- **KronFlow** aplica la misma regla con `allow_external_ai_transfer`. No la quites.
+- **KronDocs** calcula sus embeddings en local, con 384 dimensiones. Se quedan como están: cambiarlos obliga a reindexar.
+- `StudioLlmClient`, en `KnowledgeStudio` de KronDocs, solo se usa en sus pruebas.

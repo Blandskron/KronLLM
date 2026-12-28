@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -46,3 +47,83 @@ def test_metadata_identifies_the_build() -> None:
     assert labels["version"] == IMAGE.partition(":")[2]
     assert labels["licenses"] == "Apache-2.0"
     assert labels["revision"] != "unknown"
+
+
+def test_prepares_an_instance_and_keeps_its_files_private() -> None:
+    script = "kronllm migrate && kronllm setup-code 2>/dev/null && stat -c %a /data/*"
+    volume = ["--tmpfs=/data:uid=10001,mode=0700", "--env=KRONLLM_DATA_DIR=/data"]
+    command = ["docker", "run", "--rm", *HARDENED, *volume, "--entrypoint=sh", IMAGE, "-c", script]
+
+    result = subprocess.run(command, capture_output=True, encoding="utf-8", check=False)
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines[2]) == 34
+    assert set(lines[3:]) == {"600"}
+
+
+# Dentro del contenedor, con el proveedor simulado al lado: no hay red.
+INSTALL = """
+import json, os, subprocess, sys, time, urllib.error, urllib.request
+sys.path.insert(0, "/simulated")
+from upstream import Reply, chat, running
+
+def kronllm(*arguments):
+    done = subprocess.run(["kronllm", *arguments], stdout=subprocess.PIPE, text=True)
+    assert done.returncode == 0, (arguments, done.stdout)
+    return done.stdout.strip()
+
+with running() as provider:
+    os.environ["KRONLLM_PRIVATE_PROVIDERS"] = f"127.0.0.1:{provider.port}"
+    open("/data/credential", "w").write("sk-inventada")
+    open("/data/kronllm.toml", "w").write(f'''
+[providers.nube]
+kind = "openai-compatible"
+base_url = "{provider.url}/v1"
+credential_file = "credential"
+[aliases.asistente]
+provider = "nube"
+model = "modelo-real"
+''')
+    kronllm("migrate")
+    kronllm("apply", "--file", "/data/kronllm.toml")
+    key = kronllm("keys", "create", "app")
+    provider.reply(Reply(body=b'{"data": [{"id": "modelo-real"}]}'), chat("Hola"))
+    assert json.loads(kronllm("doctor", "--json"))["ok"]
+    journal = open("/data/journal", "w+")
+    server = subprocess.Popen(["kronllm", "serve", "--host", "0.0.0.0"], stdout=journal)
+    question = {"model": "asistente", "messages": [{"role": "user", "content": "Hola"}]}
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    address = "http://127.0.0.1:8070/v1/chat/completions"
+    request = urllib.request.Request(address, json.dumps(question).encode(), headers)
+    for _ in range(200):
+        try:
+            print(json.load(urllib.request.urlopen(request))["choices"][0]["message"]["content"])
+            break
+        except urllib.error.URLError:
+            time.sleep(0.1)
+    for probe in ("live", "ready"):
+        assert urllib.request.urlopen(f"http://127.0.0.1:8070/health/{probe}").status == 200
+    server.terminate()
+    assert server.wait(20) in {0, -15}  # -15: terminó por la señal, después de cerrar
+    journal.seek(0)
+    [line] = map(json.loads, journal)
+    assert (line["alias"], line["status"]) == ("asistente", 200)
+    # Al apagar se guarda lo pendiente.
+    [spent] = json.loads(kronllm("usage", "--json"))["totals"]
+    assert (spent["requests"], spent["input_tokens"]) == (1, 7)
+"""
+
+
+def test_from_an_empty_volume_to_an_answer() -> None:
+    simulated = Path(__file__).with_name("upstream.py")
+    volume = ["--tmpfs=/data:uid=10001,mode=0700", "--env=KRONLLM_DATA_DIR=/data"]
+    volume += [f"--volume={simulated}:/simulated/upstream.py:ro"]
+    command = ["docker", "run", "--rm", *HARDENED, *volume, "--entrypoint=python", IMAGE]
+
+    result = subprocess.run(
+        [*command, "-c", INSTALL], capture_output=True, encoding="utf-8", check=False, timeout=90
+    )
+
+    assert (result.returncode, result.stdout.strip()) == (0, "Hola"), result.stderr
+    assert "Traceback" not in result.stderr

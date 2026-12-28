@@ -8,14 +8,27 @@ from collections.abc import Iterable
 from typing import Any
 
 import pytest
-from samples import ANTHROPIC_HARD, GEMINI_HARD, follow, result, stream
+from samples import ANTHROPIC_HARD, GEMINI_HARD, ask, follow, result, stream
+from serving import a_server, an_instance  # noqa: F401
 from test_canonical import FULL
-from upstream import SSE, Reply, Upstream
+from upstream import CALLS as upstream_calls
+from upstream import (
+    SSE,
+    Reply,
+    Upstream,
+    chat,
+    cut_stream,
+    embeddings,
+    error,
+    tool_calls_stream,
+)
 
 from gateway.chat_completions import StreamEncoder, build_response, parse_request
-from protocol.model import Call
+from protocol.embeddings import Embed
+from protocol.model import Call, JsonFormat
 from protocol.reading import wire
 from providers import chat_completions, gemini, messages
+from providers.embeddings import build_request as build_embeddings
 from providers.sse import decode
 
 pydantic = pytest.importorskip("pydantic", reason="sin el grupo contract")
@@ -30,6 +43,7 @@ CALLS = {
         messages.parse_response(ANTHROPIC_HARD), result("toolu_1"), result("toolu_2")
     ),
     "de Gemini": follow(gemini.parse_response(GEMINI_HARD), result("fc1"), result("fc2")),
+    "en JSON": Call(ask().messages, response_format=JsonFormat()),
 }
 
 
@@ -57,6 +71,12 @@ def test_anthropic_accepts_the_shape(call: Call) -> None:
 def test_openai_accepts_the_shape(call: Call) -> None:
     body = chat_completions.build_request(call, "gpt")
     accepted(openai_types.CompletionCreateParamsNonStreaming, body.value)
+
+
+@pytest.mark.parametrize("dimensions", [None, 256])
+def test_openai_accepts_the_shape_of_embeddings(dimensions: int | None) -> None:
+    body = build_embeddings(Embed(("uno", "dos"), dimensions), "gpt")
+    accepted(openai.types.EmbeddingCreateParams, body.value)
 
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
@@ -127,3 +147,82 @@ def test_the_openai_sdk_does_not_notice_a_clean_cut(upstream: Upstream) -> None:
         assert [chunk.choices[0].finish_reason for chunk in silent] == [None]
         with pytest.raises(openai.APIError):
             list(sdk.chat.completions.create(model="m", messages=[QUESTION], stream=True))
+
+
+# --- El SDK de OpenAI contra el servidor de verdad
+
+
+database = pytest.mark.django_db(transaction=True, serialized_rollback=True)
+
+
+def sdk(serve: Any, **options: Any) -> Any:
+    ours = serve()
+    return openai.OpenAI(base_url=f"http://127.0.0.1:{ours.port}/v1", api_key=ours.key, **options)
+
+
+@database
+def test_the_openai_sdk_talks_to_the_server(serve: Any, upstream: Upstream) -> None:
+    function = {"name": "get_weather", "parameters": {"type": "object", "properties": {}}}
+    tools = [{"type": "function", "function": function}]
+    with sdk(serve, max_retries=0) as client:
+        assert [model.id for model in client.models.list()] == ["asistente", "local"]
+        assert client.models.retrieve("local").id == "local"
+
+        upstream.reply(chat("Hola"), tool_calls_stream())
+        whole = client.chat.completions.create(model="asistente", messages=[QUESTION])
+        assert whole.choices[0].message.content == "Hola"
+        assert whole.usage.total_tokens == 9
+        assert len(whole._request_id) == 32
+        with client.chat.completions.stream(
+            model="asistente", messages=[QUESTION], tools=tools
+        ) as running:
+            message = running.get_final_completion().choices[0].message
+        found = [(c.id, c.function.name, c.function.arguments) for c in message.tool_calls]
+        assert found == upstream_calls
+
+        class Forecast(pydantic.BaseModel):  # type: ignore[misc, name-defined]
+            zona: str
+            grados: float
+
+        upstream.reply(chat('{"zona": "París", "grados": 15}'))
+        parsed = client.chat.completions.parse(
+            model="asistente", messages=[QUESTION], response_format=Forecast
+        )
+        assert parsed.choices[0].message.parsed == Forecast(zona="París", grados=15)
+        sent = upstream.requests[-1].json()["response_format"]["json_schema"]
+        assert (sent["name"], sent["strict"]) == ("Forecast", True)
+        assert sent["schema"]["required"] == ["zona", "grados"]
+
+        # El SDK pide base64 y lo convierte él.
+        upstream.reply(embeddings([0.5, -1.0]))
+        vectors = client.embeddings.create(model="asistente", input="uno")
+        assert list(vectors.data[0].embedding) == [0.5, -1.0]
+
+
+@database
+def test_the_openai_sdk_understands_our_errors(serve: Any, upstream: Upstream) -> None:
+    with sdk(serve, max_retries=0) as client:
+        with pytest.raises(openai.NotFoundError) as missing:
+            client.chat.completions.create(model="otro", messages=[QUESTION])
+        assert (missing.value.code, missing.value.param) == ("model_not_found", "model")
+        assert len(missing.value.request_id) == 32
+        with pytest.raises(openai.AuthenticationError):
+            client.with_options(api_key="kllm_mala").models.list()
+        upstream.reply(cut_stream("Media"))
+        with pytest.raises(openai.APIError) as cut:
+            list(
+                client.chat.completions.create(model="asistente", messages=[QUESTION], stream=True)
+            )
+        assert cut.value.code == "provider_interrupted"
+
+
+@database
+def test_the_openai_sdk_does_not_pay_twice(serve: Any, upstream: Upstream) -> None:
+    """Por su cuenta repetiría cualquier 5xx. Solo le dejamos con lo que no se cobró."""
+    with sdk(serve, max_retries=1) as client:
+        for reply, sent in ((error(504), 1), (error(500), 1), (error(503), 2)):
+            upstream.requests.clear()
+            upstream.always(reply)
+            with pytest.raises(openai.APIStatusError):
+                client.chat.completions.create(model="asistente", messages=[QUESTION])
+            assert len(upstream.requests) == sent

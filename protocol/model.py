@@ -93,6 +93,16 @@ class ToolChoice:
     name: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class JsonFormat:
+    """La respuesta, en JSON. Sin ``schema`` vale cualquier objeto."""
+
+    schema: Object | None = None
+    name: str = ""
+    description: str | None = None
+    strict: bool | None = None
+
+
 type Effort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
@@ -110,6 +120,7 @@ class Call:
     stop: tuple[str, ...] = ()
     seed: int | None = None
     effort: Effort | None = None
+    response_format: JsonFormat | None = None
     show_reasoning: bool = False
     stream: bool = False
 
