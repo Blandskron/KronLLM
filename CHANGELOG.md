@@ -4,7 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
-- [Manual de integración](docs/integrar.md) para agentes y personas. Hoy sirve para dejar un proyecto preparado.
+- [Manual de integración](docs/integrar.md) para agentes y personas. Explica cómo ponerlo en marcha desde el repositorio y conectarle un proyecto.
 - `kronllm serve`: `/v1/models`, chat y embeddings como la API de OpenAI, con streaming, límites de tamaño y de tiempo, y errores con código propio. La imagen publicada todavía no lo trae.
 - Configuración por entorno, clave maestra y cifrado de lo guardado.
 - Salida de red protegida y `KRONLLM_PRIVATE_PROVIDERS`, para autorizar modelos en la red propia.

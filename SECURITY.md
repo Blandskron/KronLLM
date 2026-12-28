@@ -52,17 +52,17 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 
 | ID | Amenaza | Control | Versión |
 |---|---|---|---|
-| A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila y dirección ([ADR-13](docs/decisiones.md#adr-13)). Una credencial no se vuelve a mostrar. **Hecho** ([cifrado](tests/test_core.py), [credenciales y rotación](tests/test_catalog.py)) | 0.1 |
+| A-01 | Robo de credenciales desde la base o una copia | Cifrado con clave maestra aparte y contexto por fila y dirección ([ADR-13](docs/arquitectura.md#adr-13)). Una credencial no se vuelve a mostrar. **Hecho** ([cifrado](tests/test_core.py), [credenciales y rotación](tests/test_catalog.py)) | 0.1 |
 | A-02 | Fuga por registros, errores, trazas o depuración | Tipo «secreto» que no se imprime; error del proveedor traducido; prueba que siembra un secreto y lo busca en toda salida. **Hecho** que un nombre de campo o código ajeno no se repita ([prueba](tests/test_canonical.py)) y que ni la salida de red ni el envío enseñen credenciales, contenido o el texto de error del proveedor ([red](tests/test_net.py), [envío](tests/test_sending.py)). El registro solo escribe una lista cerrada de datos y no repite el texto de otra biblioteca ni el de una excepción. **Hecho** ([formato](tests/test_logs.py)), con la prueba que siembra secretos y contenido en cada sitio que puede escribir quien llama ([servidor](tests/test_server.py)) | 0.1 |
 | A-03 | Inyección SQL u omisión de la autenticación | Solo ORM en el camino de acceso; clave buscada en la instantánea por prefijo y hash comparado en tiempo constante; fuzzing de cabeceras. **Hecha** la [comprobación de la clave](tests/test_keys.py) y que toda ruta la exija, también con cabeceras hostiles ([prueba](tests/test_server.py)); el fuzzing, no | 0.1 |
 | A-04 | SSRF por la dirección de un proveedor | La fija un administrador. Sin redirecciones, IP resuelta y fijada en la conexión, metadatos de nube y enlace local siempre bloqueados. Redes privadas, solo si las autoriza quien instala. **Hecho** en la capa de red ([pruebas](tests/test_net.py)); la usan la prueba de conexión y el envío | 0.1 |
-| A-05 | Destino, credencial o política en la petición | Lista cerrada de campos ([ADR-19](docs/decisiones.md#adr-19)). **Hecho** ([pruebas](tests/test_server.py)) | 0.1 |
+| A-05 | Destino, credencial o política en la petición | Lista cerrada de campos ([ADR-19](docs/arquitectura.md#adr-19)). **Hecho** ([pruebas](tests/test_server.py)) | 0.1 |
 | A-06 | Interpretar dos veces el mismo cuerpo de forma distinta | Se analiza una vez y todo decide sobre el resultado. Solo `application/json`, sin claves repetidas. **Hecho** ([pruebas](tests/test_server.py)) | 0.1 |
 | A-07 | Leer o usar datos de otra organización | Consultas siempre acotadas; prueba de cruce que recorre todas las rutas con otra organización. **Hecho** en las [consultas](tests/test_tenancy.py) y en [`/v1`](tests/test_server.py) | 0.1 base, 0.4 completa |
 | A-08 | Usar un modelo no permitido mediante alias o fallback | Permiso comprobado en cada destino; `/v1/models` y cualquier listado enseñan lo mismo que se puede usar. **Hecho** con un destino por alias: una sola [decisión](tests/test_keys.py) para [usar y listar](tests/test_server.py) | 0.1 base, 0.3 completa |
 | A-09 | Gasto sin límite, por abuso o error | Límites de tamaño, tokens, ritmo y concurrencia; reserva previa; reintentos acotados. **Hecho** el tamaño, y que los SDK no repitan por su cuenta lo que pudo cobrarse ([pruebas](tests/test_server.py)) | 0.1 tamaño, 0.3 y 0.4 lo demás |
 | A-10 | Falsear el consumo | Costo y tokens nunca se aceptan de la petición; el identificador de usuario es informativo. **Hecho** con los tokens: los dice el proveedor y de quién son, la clave ([pruebas](tests/test_usage.py)). El costo, no | 0.1 tokens, 0.4 costo |
-| A-11 | Datos locales que salen a un proveedor externo | Frontera de datos ([ADR-10](docs/decisiones.md#adr-10)) | 0.2 |
+| A-11 | Datos locales que salen a un proveedor externo | Frontera de datos ([ADR-10](docs/arquitectura.md#adr-10)) | 0.2 |
 | A-12 | Escalar de organización a plataforma | Nadie concede permisos que no tiene; los roles de plataforma no llegan de fuera | 0.4 |
 | A-13 | Apropiarse de la instancia al arrancar | Sin usuario ni contraseña por defecto; código de un uso; un solo propietario aunque haya intentos simultáneos. **Hecho** en servicios y terminal ([pruebas](tests/test_installation.py)); falta la pantalla | 0.1 |
 | A-24 | Adivinar la contraseña o robar la sesión de la consola | Límite por cuenta y por dirección; misma respuesta exista o no la cuenta; identificador nuevo al entrar; caducidad fija; cookie sin acceso desde scripts. **Hecho** ([pruebas](tests/test_access.py)) | 0.1 |
@@ -105,7 +105,7 @@ Los guardrails llegarán después de la 1.0 y serán **una capa más, no una gar
 
 - Quien controla el servidor o la clave maestra lo ve todo.
 - El proveedor recibe el contenido y aplica sus propias políticas.
-- Sin OpenID Connect no hay segundo factor en la consola ([ADR-15](docs/decisiones.md#adr-15)).
+- Sin OpenID Connect no hay segundo factor en la consola ([ADR-15](docs/arquitectura.md#adr-15)).
 - Quien conozca el correo del propietario puede bloquearle la entrada 15 minutos a base de fallos. `kronllm recover-owner` la desbloquea.
 - Quien lea la base puede usar las sesiones abiertas: se guardan sin cifrar, como hace Django.
 - KronLLM está pensado para una red privada o tras un proxy con TLS, no para exponer la consola a Internet.
