@@ -104,6 +104,7 @@ jobs:
         run: |
           uv run python deploy/build_image.py
           echo "KRONLLM_TEST_IMAGE=kronllm:$(uv version --short)" >> "$GITHUB_ENV"
-      # La imagen sola, y con el Compose: de un volumen vacío a una respuesta, y su copia.
-      - run: uv run pytest tests/test_image.py tests/test_compose.py
+      # La imagen sola; con el Compose, de un volumen vacío a una respuesta y su copia; y cada
+      # orden del paso 1 del manual, tal cual.
+      - run: uv run pytest tests/test_image.py tests/test_compose.py tests/test_manual.py
       - run: uv run python deploy/check_image.py "$KRONLLM_TEST_IMAGE" --sbom sbom.cdx.json

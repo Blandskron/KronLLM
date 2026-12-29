@@ -4,7 +4,9 @@ Necesita ``uv sync --group contract``. No llama a ningún proveedor: comprueba *
 modelo real acepte una firma devuelta solo lo dirá una llamada real (P-04).
 """
 
+import re
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -226,3 +228,24 @@ def test_the_openai_sdk_does_not_pay_twice(serve: Any, upstream: Upstream) -> No
             with pytest.raises(openai.APIStatusError):
                 client.chat.completions.create(model="asistente", messages=[QUESTION])
             assert len(upstream.requests) == sent
+
+
+@database
+def test_the_python_example_of_the_manual_works(
+    serve: Any, upstream: Upstream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T1-15: el ejemplo de docs/integrar.md, tal cual, con sus tres variables."""
+    manual = (Path(__file__).parent.parent / "docs/integrar.md").read_text(encoding="utf-8")
+    step = manual[manual.index("## 2. Preparar") : manual.index("## 3.")]
+    [example] = re.findall(r"^```python\n(.*?)^```$", step, re.MULTILINE | re.DOTALL)
+    ours = serve()
+    monkeypatch.setenv("LLM_BASE_URL", f"http://127.0.0.1:{ours.port}/v1")
+    monkeypatch.setenv("LLM_API_KEY", ours.key)
+    monkeypatch.setenv("LLM_MODEL", "asistente")
+    upstream.reply(chat("Hola"))
+
+    names: dict[str, Any] = {}
+    exec(example, names)  # noqa: S102 - el manual es nuestro, y se ejecuta para probarlo
+
+    assert names["answer"].choices[0].message.content == "Hola"
+    assert upstream.requests[-1].json()["model"] == "modelo-real"
