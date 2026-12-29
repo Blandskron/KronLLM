@@ -31,7 +31,7 @@ def build_request(embed: Embed, model: str, dialect: Dialect = OPENAI) -> Lossy[
         if "dimensions" in dialect.ignores:
             losses.add("dimensions", Effect.CONTRACT)
         else:
-            body["dimensions"] = embed.dimensions
+            body[dialect.dimensions_field] = embed.dimensions
     if dialect.base64_vectors:
         body["encoding_format"] = "base64"
     return Lossy(body, tuple(losses))

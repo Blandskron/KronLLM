@@ -18,7 +18,7 @@ from core import master_key
 from core.master_key import MasterKeyError, MasterKeyMissing
 from installation.report import Check, Status, broken_key
 from installation.services import is_migrated, may_create_key
-from providers.profiles import is_listed
+from providers.profiles import PROFILES, is_listed
 from tenancy.services import default_organization
 
 APPLY = "ejecuta «kronllm apply»"
@@ -99,6 +99,10 @@ def _alias(alias: Alias, answer: Connection | None) -> Check:
     if answer is None or answer.outcome != Outcome.OK:
         detail = f"no se ha podido mirar: falla su proveedor, «{provider.name}»"
         fix = "arregla antes el proveedor"
+        return Check("alias", Status.WARNING, "not_checked", detail, fix, alias.name)
+    if not PROFILES[provider.kind].lists_what_is_asked:
+        detail = f"«{provider.name}» no lista lo que se le pide: no se puede mirar"
+        fix = "comprueba en el proveedor que existe; en Azure, el nombre del despliegue"
         return Check("alias", Status.WARNING, "not_checked", detail, fix, alias.name)
     if not is_listed(provider.kind, alias.model, answer.models):
         detail = f"«{provider.name}» no incluye ese modelo en su lista"
