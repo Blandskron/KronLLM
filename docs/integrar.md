@@ -13,7 +13,7 @@ docker run --rm blandskron/kronllm:latest --version
 | Responde | Qué hacer |
 |---|---|
 | `kronllm 0.0.0` | Usa el repositorio, como dice el paso 1. Si no puedes clonarlo, haz solo el paso 2, contra Ollama o el proveedor que ya use el proyecto |
-| `0.1.0` o posterior | Este manual se ha quedado antiguo: usa el de esa versión |
+| `0.1.0` o posterior | Este manual se ha quedado antiguo: usa el de esa versión, que escribe `docker run --rm blandskron/kronllm:<versión> guide`, y su Compose, con `guide --compose` |
 
 ## 1. Poner en marcha KronLLM
 

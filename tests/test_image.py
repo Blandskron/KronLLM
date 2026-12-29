@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from installation.guide import compose, manual
+
 IMAGE = os.environ.get("KRONLLM_TEST_IMAGE", "")
 # Lo más estricto que se puede pedir a un contenedor sin que deje de funcionar.
 HARDENED = [
@@ -127,3 +129,9 @@ def test_from_an_empty_volume_to_an_answer() -> None:
 
     assert (result.returncode, result.stdout.strip()) == (0, "Hola"), result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_carries_its_manual_for_whoever_does_not_clone() -> None:
+    """T1-15: «kronllm guide», sin datos, configuración ni red."""
+    assert run("guide").stdout == manual()
+    assert run("guide", "--compose").stdout == compose()

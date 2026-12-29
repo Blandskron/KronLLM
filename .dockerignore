@@ -11,6 +11,9 @@
 !providers
 !tenancy
 !usage
+# Para «kronllm guide».
+!docs/integrar.md
+!compose.yaml
 !pyproject.toml
 !uv.lock
 !LICENSE

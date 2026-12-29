@@ -19,7 +19,11 @@ def test_every_module_is_distributed() -> None:
     allowed = re.findall(r"^!(\w+)$", (ROOT / ".dockerignore").read_text("utf-8"), re.MULTILINE)
 
     assert set(targets["wheel"]["packages"]) == packages(ROOT)
-    assert set(targets["sdist"]["only-include"]) == packages(ROOT)
+    # Además, lo que escribe «kronllm guide», que se copia dentro del paquete al construirlo.
+    guide = {"docs/integrar.md": "installation/manual/integrar.md"}
+    guide["compose.yaml"] = "installation/manual/compose.yaml"
+    assert targets["wheel"]["force-include"] == guide
+    assert set(targets["sdist"]["only-include"]) == packages(ROOT) | guide.keys()
     assert {name for name in allowed if not name.isupper()} == packages(ROOT)
 
 
