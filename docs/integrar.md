@@ -40,9 +40,9 @@ model = "llama3.2"
 
 | Campo | Qué es |
 |---|---|
-| `kind` | `openai`, `groq`, `ollama` u `openai-compatible` |
+| `kind` | `openai`, `groq`, `anthropic`, `ollama` u `openai-compatible` |
 | `base_url` | Obligatoria en los dos últimos. Suele acabar en `/v1`. Dentro del contenedor, `localhost` es el propio contenedor: tu equipo es `host.docker.internal` |
-| `credential_file` | Obligatorio en los dos primeros. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
+| `credential_file` | Obligatorio en los tres primeros. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
 | `boundary` | `local` si lo que se le envía no sale de tu red, o `external`, que es lo que vale si no se dice. Lo declaras tú: KronLLM no puede comprobarlo. Ollama también ejecuta modelos en su nube: con `local`, usa solo modelos descargados |
 | `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
 
