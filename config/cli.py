@@ -339,6 +339,10 @@ def _parser() -> argparse.ArgumentParser:
     text = "Dice qué falla y cómo arreglarlo. Pide a cada proveedor su lista de modelos; no gasta."
     doctor = order("doctor", text)
     doctor.add_argument("--json", action="store_true", help="para que lo lea un programa")
+    text = "Escribe el manual para integrar KronLLM en un proyecto. No necesita configuración."
+    guide = order("guide", text)
+    text = "en vez del manual, el compose.yaml con la imagen de esta versión"
+    guide.add_argument("--compose", action="store_true", help=text)
     order("audit", "Escribe los cambios administrativos, uno por línea en JSON.")
     text = "Peticiones, tokens y tiempo, por alias. No enseña contenido: no se guarda."
     usage = order("usage", text)
@@ -412,12 +416,26 @@ def _run(options: argparse.Namespace) -> int:
     return 0
 
 
+def _guide(*, compose: bool) -> int:
+    from installation.guide import compose as compose_file
+    from installation.guide import manual
+
+    # En UTF-8 siempre: el manual lleva acentos, y la consola de Windows no los escribiría.
+    sys.stdout.flush()
+    sys.stdout.buffer.write((compose_file() if compose else manual()).encode())
+    sys.stdout.buffer.flush()
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     options = parser.parse_args(argv)
     if options.order is None:
         parser.print_help()
         return 0
+    if options.order == "guide":
+        # Sin configuración ni base: se pide antes de instalar nada.
+        return _guide(compose=options.compose)
     if os.name == "posix":
         # La base guarda sesiones y huellas de contraseñas: nadie más en el servidor la lee.
         os.umask(0o077)
