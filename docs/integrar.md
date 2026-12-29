@@ -305,6 +305,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `not_found`, `method_not_allowed` | 404, 405 | Corregir la ruta o el método: solo existen las tres de arriba |
 | `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |
 | `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
+| `provider_paused` | 503 | Los destinos de ese alias fallan una y otra vez, y KronLLM espera antes de volver a probar. `retry-after` dice cuánto |
 | `provider_interrupted`, `provider_failed` | 502 | **Pudo cobrarse.** No lo repitas sin que lo decida una persona |
 | `provider_quota`, `provider_credential`, `provider_model_not_found`, `provider_blocked`, `credential_unreadable` | 502; el último, 503 | Lo arregla quien administra KronLLM |
 | `unavailable`, `internal_error` | 503, 500 | Fallo de KronLLM |

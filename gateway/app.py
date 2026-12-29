@@ -5,10 +5,11 @@ Una petición, un destino, un intento.
 
 import asyncio
 import logging
+import math
 import re
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hashable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,13 +29,14 @@ from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
 from gateway.journal import CLIENT_CLOSED, SPENT, Journal
 from gateway.snapshot import Shared, Snapshot, snapshots
-from protocol.events import Event, Finished
+from protocol.events import BlockDelta, BlockStart, Event, Finished
 from protocol.failure import Kind, UpstreamFailure
-from protocol.model import Call, Effect, Loss
+from protocol.model import Call, Effect, Loss, Refusal, Stop, ToolCall
 from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
 from providers import capabilities
 from providers.adapter import Target
 from routing import retry
+from routing.breaker import UNAVAILABLE, Breakers, Health, useful
 from routing.order import order
 from usage.recorder import Recorder, Spent
 
@@ -123,6 +125,8 @@ class _Gateway:
     recorder: Recorder
     outbound: Outbound
     limits: Limits
+    # Cortes por destino (T3-03), en memoria de este proceso.
+    breakers: Breakers = field(default_factory=Breakers)
 
     # --- Entrar
 
@@ -218,7 +222,8 @@ class _Gateway:
         spent.stream = call.stream
         if problem is not None:
             raise problem
-        tries = Tries(options, uncertain, deadline=time.monotonic() + self.limits.total)
+        deadline = time.monotonic() + self.limits.total
+        tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
         if not call.stream:
             return await _unless_gone(request.receive, self._complete(tries, spent))
         encoder = chat_completions.StreamEncoder(
@@ -235,7 +240,8 @@ class _Gateway:
         alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
         candidates, uncertain = self._find(caller, routes, alias)
         options = _usable([Option(route, Call(()), ()) for route in candidates])
-        tries = Tries(options, uncertain, deadline=time.monotonic() + self.limits.total)
+        deadline = time.monotonic() + self.limits.total
+        tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
         spent = self._spent(request, caller, tries.options[0].route, "embeddings")
 
         async def work() -> Response:
@@ -250,6 +256,7 @@ class _Gateway:
                             embed,
                             self._patient(),
                         )
+                        self._went(tries, Health.AVAILABILITY, ok=True)
                         break
                     except UpstreamFailure as failure:
                         if not await self._again(tries, failure):
@@ -274,15 +281,34 @@ class _Gateway:
             raise UpstreamFailure(Kind.UNCERTAIN) from None
 
     def _next(self, tries: Tries, spent: Spent) -> Option:
-        """El destino del intento que empieza, que se cuenta y se anota."""
+        """El destino del intento que empieza, que se cuenta y se anota. Se salta los cortados."""
+        while not self.breakers.closed_for(_where(tries, tries.options[tries.index]), tries.key):
+            if tries.index + 1 == len(tries.options):
+                wait = min(self.breakers.wait(_where(tries, o), tries.key) for o in tries.options)
+                text = "el proveedor falla una y otra vez: KronLLM espera antes de volver a probar"
+                headers = {"retry-after": str(max(1, math.ceil(wait)))}
+                raise ApiError(503, "provider_paused", text, headers=headers)
+            tries.index += 1
         option = tries.options[tries.index]
         spent.provider, spent.model = option.route.provider, option.route.model
         spent.attempts += 1
         note(attempts=spent.attempts)
         return option
 
+    def _went(self, tries: Tries, health: Health, *, ok: bool) -> None:
+        """Lo que dice el intento de ahora sobre la salud de su destino (T3-03). Un fallo cuenta una
+        vez por petición y destino: los reintentos no lo multiplican."""
+        where = _where(tries, tries.options[tries.index])
+        if ok:
+            self.breakers.succeeded(where, tries.key, health)
+        elif (where, health) not in tries.counted:
+            tries.counted.add((where, health))
+            self.breakers.failed(where, tries.key, health)
+
     async def _again(self, tries: Tries, failure: UpstreamFailure) -> bool:
         """Si se puede intentar otra vez, espera lo que toque y dice dónde (T3-02)."""
+        if failure.kind in UNAVAILABLE:
+            self._went(tries, Health.AVAILABILITY, ok=False)
         rule = retry.RULES[failure.kind]
         if rule.alert:
             alerts.warning("un proveedor necesita a quien administra: %s", failure.kind.value)
@@ -323,6 +349,8 @@ class _Gateway:
                         raise
         response = answer.value
         spent.usage = response.usage
+        self._went(tries, Health.AVAILABILITY, ok=True)
+        self._went(tries, Health.QUALITY, ok=useful(response, option.call.response_format))
         with _already_paid():
             built = chat_completions.build_response(response, route.alias, int(time.time()))
         return _json(built, _dropped((*option.losses, *answer.losses, *response.losses)))
@@ -342,15 +370,21 @@ class _Gateway:
             async with self._total():
                 while True:
                     option = self._next(tries, spent)
-                    route, losses = option.route, option.losses
+                    route, losses, said = option.route, option.losses, False
                     target = self._target(route)
                     try:
                         async with attempt.stream(
                             self.outbound, route.adapter, target, option.call, timeouts
                         ) as answer:
                             async for event in answer.value:
+                                said = said or _says_something(event)
                                 if isinstance(event, Finished):
                                     spent.usage = event.usage
+                                    self._went(tries, Health.AVAILABILITY, ok=True)
+                                    good = event.stop is not Stop.FAILED and (
+                                        said or event.stop in {Stop.LENGTH, Stop.REFUSED}
+                                    )
+                                    self._went(tries, Health.QUALITY, ok=good)
                                 with _already_paid():
                                     data = encoder.feed(event)
                                 if not started:
@@ -429,7 +463,11 @@ class Tries:
 
     options: list[Option]
     uncertain: bool
+    # La clave que llama: sus fallos solos solo le cortan a ella (T3-03).
+    key: Hashable = None
+    organization: Hashable = None
     index: int = 0
+    counted: set[tuple[object, ...]] = field(default_factory=set)
     tally: retry.Tally = field(default_factory=retry.Tally)
     # Como ``_total``: todos los intentos y sus esperas caben en el plazo de la petición.
     deadline: float = 0.0
@@ -461,6 +499,20 @@ def _choose(
     if first is None:
         raise LookupError("un alias sin destinos no llega aquí")
     return [first[0]], first[1]
+
+
+def _where(tries: Tries, option: Option) -> tuple[object, ...]:
+    """Un destino, para su corte: de quién es, a qué proveedor va y con qué modelo."""
+    return (tries.organization, option.route.provider, option.route.model)
+
+
+def _says_something(event: Event) -> bool:
+    match event:
+        case BlockDelta(text=text):
+            return bool(text.strip())
+        case BlockStart(block=block):
+            return isinstance(block, ToolCall | Refusal)
+    return False
 
 
 def _usable(options: list[Option]) -> list[Option]:
