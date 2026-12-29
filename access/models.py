@@ -132,3 +132,37 @@ class AttemptCounter(models.Model):
 
     def __str__(self) -> str:
         return self.key[:8]
+
+
+class Policy(OrganizationOwned):
+    """Mínimos de la organización o de un proyecto (T4-07). Un proyecto solo los endurece.
+
+    Lo que vale para una clave es la suma de los dos: los modelos que permiten ambos, local si
+    lo pide cualquiera y el tope menor.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Nulo: la de la organización.
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, null=True, related_name="+")
+    # «proveedor/modelo». Nulo es todos.
+    allowed = models.JSONField("modelos permitidos", null=True)
+    local_only = models.BooleanField("solo local", default=False)
+    max_output_tokens = models.PositiveIntegerField("salida máxima", null=True)
+    created_at = models.DateTimeField("creada", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "mínimos"
+        verbose_name_plural = "mínimos"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["organization", "project"], name="policy_one_per_project"
+            ),
+            models.UniqueConstraint(
+                fields=["organization"],
+                condition=models.Q(project=None),
+                name="policy_one_per_organization",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.project_id or self.organization_id)

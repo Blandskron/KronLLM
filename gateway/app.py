@@ -19,7 +19,7 @@ from collections.abc import (
 )
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
@@ -202,7 +202,7 @@ class _Gateway:
         """Los destinos que la clave puede usar, en el orden en que se prueban (T3-01), y si el
         alias deja probar otro tras un fallo que pudo cobrarse (ADR-09)."""
         found = routes.find(caller.organization_id, alias)
-        allowed = [r for r in found.routes if caller.may_use(alias, r.boundary)] if found else []
+        allowed = [r for r in found.routes if _may(caller, alias, r)] if found else []
         if not found or not allowed:
             # Lo mismo si no existe que si no se puede usar. Y sin repetirlo: pudo ser una clave.
             text = "ese modelo no existe o tu clave no puede usarlo: mira /v1/models"
@@ -235,7 +235,7 @@ class _Gateway:
         caller, routes = await self._enter(request)
         known: list[Json] = []
         for found in routes.of(caller.organization_id):
-            if allowed := [r for r in found.routes if caller.may_use(found.alias, r.boundary)]:
+            if allowed := [r for r in found.routes if _may(caller, found.alias, r)]:
                 known.append(_model(allowed))
         return _json({"object": "list", "data": known})
 
@@ -266,7 +266,7 @@ class _Gateway:
         self, request: Request, caller: Caller, routes: Routes, body: Object, held: list[Tries]
     ) -> Response:
         alias, parsed = chat_completions.parse_request(body)
-        call, losses = parsed.value, parsed.losses
+        call, losses = _capped(caller, parsed.value), parsed.losses
         note(stream=call.stream)
         candidates, uncertain = self._find(caller, routes, alias)
         options, problem = _choose(candidates, call, losses)
@@ -638,6 +638,23 @@ def _model(routes: list[Route]) -> Object:
     # Lo que se sabe que admite cualquiera de sus destinos, y de dónde sale. Sin nombrarlos.
     known = capabilities.common([route.capabilities for route in routes]).known()
     return {**about, "owned_by": "kronllm", "capabilities": known}
+
+
+def _may(caller: Caller, alias: str, route: Route) -> bool:
+    return caller.may_use(alias, route.boundary, f"{route.provider}/{route.model}")
+
+
+def _capped(caller: Caller, call: Call) -> Call:
+    """T4-07: el tope de salida de la organización o del proyecto."""
+    cap = caller.max_output_tokens
+    if cap is None:
+        return call
+    if call.max_output_tokens is None:
+        return replace(call, max_output_tokens=cap)
+    if call.max_output_tokens > cap:
+        text = f"tu organización o tu proyecto limitan la salida a {cap} tokens"
+        raise ApiError(400, "output_limit_exceeded", text, "max_tokens")
+    return call
 
 
 def _most_output(option: Option) -> int:

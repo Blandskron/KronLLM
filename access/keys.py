@@ -20,6 +20,7 @@ from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from access.models import ApiKey
+from access.policy import Rules, all_rules
 from access.services import AccessError
 from audit.services import record
 from core.boundary import Boundary
@@ -160,13 +161,19 @@ class Caller:
     # T3-04: ``None`` es sin límite.
     per_minute: int | None = None
     at_once: int | None = None
+    # T4-07: lo que permiten la organización y el proyecto. ``None`` es todos y sin tope.
+    targets: frozenset[str] | None = None
+    max_output_tokens: int | None = None
 
-    def may_use(self, alias: str, boundary: Boundary) -> bool:
+    def may_use(self, alias: str, boundary: Boundary, target: str | None = None) -> bool:
         """La única decisión de permiso. Vale igual para usar un alias y para listarlo.
 
-        ``boundary`` es la del destino de ese alias, y se mira en cada uno (A-08, A-11).
+        ``boundary`` y ``target`` («proveedor/modelo») son los del destino de ese alias, y se
+        miran en cada uno (A-08, A-11, A-21).
         """
         if self.local_only and boundary != Boundary.LOCAL:
+            return False
+        if self.targets is not None and target not in self.targets:
             return False
         return self.aliases is None or alias in self.aliases
 
@@ -201,6 +208,12 @@ def load_keys() -> Keys:
     """De todas las organizaciones: es la clave la que dice de cuál viene la petición."""
     alive = Q(expires_at=None) | Q(expires_at__gt=timezone.now())
     rows = ApiKey.objects.across_organizations().filter(alive, revoked_at=None)
+    policies = all_rules()
+
+    def ruled(row: ApiKey) -> Rules:
+        found = policies.get((row.organization_id, row.project_id))
+        return found or policies.get((row.organization_id, None)) or Rules()
+
     return Keys(
         {
             row.identifier: _Known(
@@ -212,9 +225,11 @@ def load_keys() -> Keys:
                     row.project_id,
                     str(row),
                     None if row.aliases is None else frozenset(row.aliases),
-                    row.local_only,
+                    row.local_only or ruled(row).local_only,
                     row.per_minute,
                     row.at_once,
+                    ruled(row).allowed,
+                    ruled(row).max_output_tokens,
                 ),
             )
             for row in rows
