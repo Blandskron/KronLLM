@@ -74,9 +74,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 **Se nota en que** se apaga un proveedor bajo carga y la aplicación sigue respondiendo, sin pagar dos veces. Sustituye las cadenas de respaldo que KronLearn mantiene por su cuenta.
 
-| ID | Tarea | Depende | Terminada cuando | Tamaño |
-|---|---|---|---|---|
-| T3-05 | Duplicados | — | Con `Idempotency-Key`, de varias simultáneas solo una llega al proveedor; la misma clave con otro cuerpo es 422 | S |
+Sin tareas pendientes: lo hecho está en el [CHANGELOG](CHANGELOG.md), a la espera de publicar la 0.3.
 
 ## E4. Varios equipos
 

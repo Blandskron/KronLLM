@@ -27,6 +27,7 @@ from core.net import Outbound, Timeouts
 from gateway import attempt, chat_completions, embeddings
 from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
+from gateway.idempotency import VALID, Found, Idempotency, Recording, fingerprint
 from gateway.journal import CLIENT_CLOSED, SPENT, Journal
 from gateway.snapshot import Shared, Snapshot, snapshots
 from protocol.events import BlockDelta, BlockStart, Event, Finished
@@ -129,6 +130,8 @@ class _Gateway:
     # Cortes por destino (T3-03), y ritmo por clave y destino (T3-04), en memoria de este proceso.
     breakers: Breakers = field(default_factory=Breakers)
     pace: Pace = field(default_factory=Pace)
+    # Respuestas por ``Idempotency-Key`` (T3-05).
+    idempotency: Idempotency = field(default_factory=Idempotency)
 
     # --- Entrar
 
@@ -219,37 +222,46 @@ class _Gateway:
         handed = False
         try:
             body = await self._read(request)
-            alias, parsed = chat_completions.parse_request(body)
-            call, losses = parsed.value, parsed.losses
-            note(stream=call.stream)
-            candidates, uncertain = self._find(caller, routes, alias)
-            options, problem = _choose(candidates, call, losses)
-            spent = self._spent(request, caller, options[0].route, "chat")
-            spent.stream = call.stream
-            if problem is not None:
-                raise problem
-            deadline = time.monotonic() + self.limits.total
-            tries = Tries(
-                options, uncertain, caller.key_id, caller.organization_id, deadline=deadline
-            )
-            held.append(tries)
-            if not call.stream:
-                return await _unless_gone(request.receive, self._complete(tries, spent))
-            encoder = chat_completions.StreamEncoder(
-                alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
-            )
 
-            async def relay(scope: Scope, receive: Receive, send: Send) -> None:
-                try:
-                    await self._relay(scope, receive, send, tries, encoder, spent)
-                finally:
-                    self._done(caller, tries)
+            async def make() -> Response:
+                nonlocal handed
+                response = await self._chat(request, caller, routes, body, held)
+                handed = isinstance(response, _Stream)
+                return response
 
-            handed = True
-            return _Stream(relay)
+            return await self._once(request, caller, body, make)
         finally:
             if not handed:
                 self._done(caller, *held)
+
+    async def _chat(
+        self, request: Request, caller: Caller, routes: Routes, body: Object, held: list[Tries]
+    ) -> Response:
+        alias, parsed = chat_completions.parse_request(body)
+        call, losses = parsed.value, parsed.losses
+        note(stream=call.stream)
+        candidates, uncertain = self._find(caller, routes, alias)
+        options, problem = _choose(candidates, call, losses)
+        spent = self._spent(request, caller, options[0].route, "chat")
+        spent.stream = call.stream
+        if problem is not None:
+            raise problem
+        deadline = time.monotonic() + self.limits.total
+        tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
+        held.append(tries)
+        if not call.stream:
+            return await _unless_gone(request.receive, self._complete(tries, spent))
+        encoder = chat_completions.StreamEncoder(
+            alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
+        )
+
+        async def relay(scope: Scope, receive: Receive, send: Send) -> None:
+            try:
+                await self._relay(scope, receive, send, tries, encoder, spent)
+            finally:
+                self._done(caller, tries)
+
+        return _Stream(relay)
 
     async def embed(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
@@ -263,7 +275,15 @@ class _Gateway:
     async def _embed(
         self, request: Request, caller: Caller, routes: Routes, held: list[Tries]
     ) -> Response:
-        alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
+        body = await self._read(request)
+        return await self._once(
+            request, caller, body, lambda: self._embedding(request, caller, routes, body, held)
+        )
+
+    async def _embedding(
+        self, request: Request, caller: Caller, routes: Routes, body: Object, held: list[Tries]
+    ) -> Response:
+        alias, embed, in_base64 = embeddings.parse_request(body)
         candidates, uncertain = self._find(caller, routes, alias)
         options = _usable([Option(route, Call(()), ()) for route in candidates])
         deadline = time.monotonic() + self.limits.total
@@ -306,6 +326,49 @@ class _Gateway:
                 yield
         except TimeoutError:
             raise UpstreamFailure(Kind.UNCERTAIN) from None
+
+    async def _once(
+        self,
+        request: Request,
+        caller: Caller,
+        body: Object,
+        make: Callable[[], Awaitable[Response]],
+    ) -> Response:
+        """Con ``Idempotency-Key``, una sola llega al proveedor y las demás reciben su respuesta."""
+        given = request.headers.getlist("idempotency-key")
+        if not given:
+            return await make()
+        if len(given) > 1 or not VALID.fullmatch(given[0]):
+            text = "Idempotency-Key es un texto visible de 1 a 255 caracteres, una vez"
+            raise ApiError(400, "invalid_request", text, "Idempotency-Key")
+        key = (caller.key_id, request.url.path, given[0])
+        print_ = fingerprint(body)
+        deadline = time.monotonic() + self.limits.total
+        while True:
+            found, entry = self.idempotency.begin(key, print_)
+            match found:
+                case Found.CONFLICT:
+                    text = "esa Idempotency-Key ya se usó con otro cuerpo"
+                    raise ApiError(422, "idempotency_key_reused", text, "Idempotency-Key")
+                case Found.DONE if entry.kept is not None:
+                    note(code="replayed")
+                    return entry.kept.response()
+                case Found.RUNNING:
+                    try:
+                        await asyncio.wait_for(entry.done.wait(), deadline - time.monotonic())
+                    except TimeoutError:
+                        text = "la petición con esa Idempotency-Key sigue en curso"
+                        raise ApiError(409, "idempotency_in_progress", text) from None
+                    continue
+            break
+        try:
+            response = await make()
+        except Gone:
+            self.idempotency.finish(key, entry, None)
+            raise
+        except Exception as error:
+            response = _failure(error).response()
+        return Recording(response, lambda kept: self.idempotency.finish(key, entry, kept))
 
     def _admit(self, caller: Caller) -> None:
         """El ritmo de la clave (T3-04): antes de leer el cuerpo."""

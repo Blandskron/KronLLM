@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Peticiones repetidas: con la cabecera `Idempotency-Key`, de varias iguales solo una llega al proveedor y las demás reciben su respuesta, con `idempotent-replayed: true`. La misma cabecera con otro cuerpo es 422 `idempotency_key_reused`.
 - Ritmo y concurrencia: `kronllm keys create --per-minute N --at-once N` limita una clave, y `per_minute` y `at_once` limitan un destino de un alias en `kronllm.toml`. Pasarse da 429 `rate_limited` con `retry-after`; un destino al límite cede el paso al siguiente. Hay que ejecutar `kronllm migrate`.
 - Cortes por destino: tras 5 fallos seguidos (sin conexión, 5xx, tiempos agotados, o respuestas vacías o sin el JSON pedido), KronLLM deja de enviarle 30 segundos y usa el siguiente destino del alias. Si los fallos vienen de una sola clave, el corte es solo para ella. Si no queda ningún destino, 503 `provider_paused` con `retry-after`.
 - Reintentos y fallback: lo que con seguridad no se cobró se repite o pasa al siguiente destino del alias, dos veces como mucho y dentro del plazo de la petición, con espera exponencial o la que pide `retry-after`. Lo que pudo cobrarse solo pasa a otro destino con `retry_uncertain = true`. Si KronLLM ya repitió, responde con `x-should-retry: false`, y un 503 ya no lo repite además el SDK. Cada petición cuenta sus intentos (`attempts` en `kronllm usage --each`). Hay que ejecutar `kronllm migrate`.
