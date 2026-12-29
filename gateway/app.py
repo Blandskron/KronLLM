@@ -51,7 +51,7 @@ from routing import retry
 from routing.breaker import UNAVAILABLE, Breakers, Health, useful
 from routing.order import order
 from routing.pace import Pace
-from usage.budgets import DEFAULT_OUTPUT, Budgets, most, reserve_in_thread
+from usage.budgets import DEFAULT_OUTPUT, Budgets, close_connection, most, reserve_in_thread
 from usage.recorder import Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
@@ -148,10 +148,16 @@ class _Gateway:
     pace: Pace = field(default_factory=Pace)
     # Respuestas por ``Idempotency-Key`` (T3-05).
     idempotency: Idempotency = field(default_factory=Idempotency)
-    # T4-05: las reservas consultan la base, fuera del bucle de eventos.
+    # T4-05: las reservas consultan la base, fuera del bucle de eventos. Un solo hilo, como la
+    # instantánea: así se puede cerrar su conexión al parar.
     budgeter: ThreadPoolExecutor = field(
-        default_factory=lambda: ThreadPoolExecutor(4, "kronllm-budget")
+        default_factory=lambda: ThreadPoolExecutor(1, "kronllm-budget")
     )
+
+    async def close_budgets(self) -> None:
+        closing = asyncio.get_running_loop().run_in_executor(self.budgeter, close_connection)
+        await asyncio.wait({closing}, timeout=5)
+        self.budgeter.shutdown(wait=False, cancel_futures=True)
 
     # --- Entrar
 
@@ -784,7 +790,7 @@ def create_app(
         finally:
             # A la vez: si la base no responde, cada uno espera hasta 5 segundos.
             saved = asyncio.to_thread(recorder.close)
-            await asyncio.gather(current.close(), health.close(), saved)
+            await asyncio.gather(current.close(), health.close(), gateway.close_budgets(), saved)
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)

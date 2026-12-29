@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
-from django.db import close_old_connections, transaction
+from django.db import close_old_connections, connections, transaction
 from django.db.models import F, Sum, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
@@ -214,6 +214,11 @@ def reserve_in_thread(
     """Desde el hilo del servidor que reserva: fuera de Django, nadie descarta una conexión rota."""
     close_old_connections()
     return reserve(organization_id, limits, amounts, request_id)
+
+
+def close_connection() -> None:
+    """La del hilo que reserva, al parar el servidor."""
+    connections.close_all()
 
 
 def _expire(budget_id: UUID, now: datetime) -> None:
