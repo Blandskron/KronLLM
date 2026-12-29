@@ -69,6 +69,9 @@ class Alias(OrganizationOwned):
     name = models.CharField("nombre", max_length=63)
     provider = models.ForeignKey(Provider, on_delete=models.PROTECT, related_name="aliases")
     model = models.CharField("modelo", max_length=200)
+    # Lo que quien administra declaró que admite (``protocol.capabilities``). Lo que falta, se
+    # desconoce.
+    capabilities = models.JSONField("capacidades", default=dict, blank=True)
     created_at = models.DateTimeField("creado", auto_now_add=True)
 
     class Meta:

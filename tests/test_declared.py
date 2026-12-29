@@ -173,6 +173,25 @@ def test_it_repairs_a_credential_that_does_not_open(folder: Path, empty: Organiz
     assert open_credential(provider) is not None
 
 
+def test_an_alias_says_what_its_model_admits(
+    order: Order, folder: Path, empty: Organization
+) -> None:
+    """T2-09: lo declarado se guarda, y cambiarlo es un cambio."""
+    file = folder / "kronllm.toml"
+    file.write_text(GOOD + "tools = false\ncontext_window = 128000\n", encoding="utf-8")
+
+    order("apply")
+    alias = Alias.objects.in_organization(empty).get(name="gpt-4.1")
+    assert alias.capabilities == {"tools": False, "context_window": 128000}
+    assert "alias gpt-4.1: sin cambios" in order("apply")[1]
+
+    file.write_text(GOOD + "tools = true\n", encoding="utf-8")
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+    file.write_text(GOOD, encoding="utf-8")
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+    assert Alias.objects.in_organization(empty).get(name="gpt-4.1").capabilities == {}
+
+
 def test_a_mistake_leaves_everything_as_it_was(
     order: Order, folder: Path, empty: Organization
 ) -> None:
@@ -216,6 +235,11 @@ PROVIDER = '[providers.x]\nkind = "openai-compatible"\nbase_url = "https://a.tes
         (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "{VALUE} "', "sin espacios"),
         (PROVIDER.replace("https", "http"), "KRONLLM_PRIVATE_PROVIDERS"),
         (PROVIDER.replace("a.test", f"u:{VALUE}@a.test"), "ni contraseña"),
+        (
+            f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\ntools = "no"',
+            "alias «x»: tools es",
+        ),
+        (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\ncontext_window = 0', "mayor que"),
     ],
 )
 def test_a_wrong_file_is_explained_without_repeating_it(

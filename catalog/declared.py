@@ -7,7 +7,7 @@ Los errores dicen dónde está el fallo sin repetir lo escrito: pudo ser una cla
 import tomllib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from catalog.services import (
     save_provider,
 )
 from core.boundary import Boundary
+from providers.capabilities import FEATURES, LIMITS
 from tenancy.models import Organization
 
 FILE = "kronllm.toml"
@@ -37,6 +38,8 @@ class Entry:
     # Cómo nombrarla en un error.
     where: str
     fields: Mapping[str, str]
+    # Las capacidades de un alias: sí o no, y números.
+    capabilities: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -88,13 +91,18 @@ def read(path: Path) -> Declaration:
         _entries(
             found, "providers", PROVIDER, {"kind"}, {"base_url", "credential_file", "boundary"}
         ),
-        _entries(found, "aliases", ALIAS, {"provider", "model"}, set()),
+        _entries(found, "aliases", ALIAS, {"provider", "model"}, set(), {*FEATURES, *LIMITS}),
         path.absolute().parent,
     )
 
 
 def _entries(
-    found: Mapping[str, Any], section: str, kind: str, needed: set[str], optional: set[str]
+    found: Mapping[str, Any],
+    section: str,
+    kind: str,
+    needed: set[str],
+    optional: set[str],
+    typed: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[Entry, ...]:
     entries = []
     table = found.get(section, {})
@@ -108,16 +116,18 @@ def _entries(
             raise CatalogError(
                 f'{where}: un nombre con punto va entre comillas, como [{section}."a.b"]'
             )
-        if not fields.keys() <= needed | optional:
-            known = ", ".join(sorted(needed | optional))
+        if not fields.keys() <= needed | optional | typed:
+            known = ", ".join(sorted(needed | optional | typed))
             hint = ". La credencial no se escribe aquí" if "credential_file" in optional else ""
             raise CatalogError(f"{where}: solo admite {known}{hint}")
         if missing := sorted(needed - fields.keys()):
             raise CatalogError(f"{where}: falta {', '.join(missing)}")
-        for field, value in fields.items():
+        texts = {name: value for name, value in fields.items() if name not in typed}
+        for name_, value in texts.items():
             if not isinstance(value, str) or not value:
-                raise CatalogError(f"{where}: {field} debe ser un texto entre comillas, no vacío")
-        entries.append(Entry(name, where, fields))
+                raise CatalogError(f"{where}: {name_} debe ser un texto entre comillas, no vacío")
+        others = {name_: value for name_, value in fields.items() if name_ in typed}
+        entries.append(Entry(name, where, texts, others))
     return tuple(entries)
 
 
@@ -149,7 +159,9 @@ def apply(organization: Organization, declaration: Declaration) -> list[Applied]
                 )
         for entry in declaration.aliases:
             with _naming(entry):
-                save_alias(organization, entry.name, **entry.fields)
+                save_alias(
+                    organization, entry.name, **entry.fields, capabilities=entry.capabilities
+                )
         after = _stored(organization)
     declared = {(PROVIDER, entry.name) for entry in declaration.providers}
     declared |= {(ALIAS, entry.name) for entry in declaration.aliases}
@@ -182,5 +194,5 @@ def _stored(organization: Organization) -> dict[tuple[str, str], object]:
         for name, *rest in providers.values_list("name", "kind", "base_url", "credential__sealed")
     } | {
         (ALIAS, name): rest
-        for name, *rest in aliases.values_list("name", "provider__name", "model")
+        for name, *rest in aliases.values_list("name", "provider__name", "model", "capabilities")
     }

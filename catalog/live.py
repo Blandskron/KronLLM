@@ -11,6 +11,7 @@ from core.cipher import CannotOpen, Cipher, Place, UnknownKey
 from core.master_key import MasterKeyError
 from core.secret import Secret
 from providers.adapter import Adapter, Target
+from providers.capabilities import UNKNOWN, Capabilities
 from providers.profiles import PROFILES
 
 
@@ -26,6 +27,7 @@ class Route:
     adapter: Adapter
     # ``None`` si su credencial no se puede abrir. Las demás rutas siguen funcionando.
     target: Target | None
+    capabilities: Capabilities = UNKNOWN
 
 
 class Routes:
@@ -93,6 +95,7 @@ class Reader:
                 Boundary(provider.boundary),
                 profile.adapter,
                 Target(provider.base_url, row.model, credential) if usable else None,
+                Capabilities(row.capabilities),
             )
         self._opened = opened
         return Routes(known)

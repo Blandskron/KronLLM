@@ -5,7 +5,7 @@ cifrada con la clave que está retirando.
 """
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from django.conf import settings
@@ -19,6 +19,8 @@ from core.boundary import Boundary
 from core.cipher import CannotOpen, Cipher, Place, Purpose
 from core.net import NetworkError, destination
 from core.secret import Secret
+from providers.capabilities import read as read_capabilities
+from providers.capabilities import written
 from providers.profiles import PROFILES
 from tenancy.models import Organization
 
@@ -129,24 +131,43 @@ def save_provider(
     return provider
 
 
-def save_alias(organization: Organization, name: str, *, provider: str, model: str) -> Alias:
-    """Lo crea o cambia adónde lleva. Las aplicaciones no se enteran."""
+def save_alias(
+    organization: Organization,
+    name: str,
+    *,
+    provider: str,
+    model: str,
+    capabilities: Mapping[str, object] | None = None,
+) -> Alias:
+    """Lo crea o cambia adónde lleva. Las aplicaciones no se enteran.
+
+    ``capabilities`` es lo que admite el modelo; sin darlas, se desconoce (ADR-08).
+    """
     _name(name)
     if not MODEL.fullmatch(model):
         raise CatalogError("el modelo se escribe como lo llama su proveedor, sin espacios")
+    try:
+        declared = read_capabilities(capabilities or {})
+    except ValueError as error:
+        raise CatalogError(str(error)) from None
     with transaction.atomic():
         lock()
         target = find_provider(organization, provider)
         aliases = Alias.objects.in_organization(organization)
-        before = aliases.filter(name=name).values_list("provider_id", "model").first()
+        before = aliases.filter(name=name).values_list("provider_id", "model", "capabilities")
+        known = before.first()
+        wanted = {"provider": target, "model": model, "capabilities": declared}
         alias, _ = aliases.update_or_create(
             name=name,
-            defaults={"provider": target, "model": model},
-            create_defaults={"organization": organization, "provider": target, "model": model},
+            defaults=wanted,
+            create_defaults={"organization": organization, **wanted},
         )
-        if before != (target.pk, model):
-            action = "alias.create" if before is None else "alias.update"
-            record(action, name, organization_id=organization.pk, provider=provider, model=model)
+        if known != (target.pk, model, declared):
+            action = "alias.create" if known is None else "alias.update"
+            details: dict[str, str | list[str]] = {"provider": provider, "model": model}
+            if declared or (known and known[2]):
+                details["capabilities"] = written(declared)
+            record(action, name, organization_id=organization.pk, **details)
     return alias
 
 
