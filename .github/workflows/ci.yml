@@ -66,7 +66,7 @@ jobs:
   # Los SDK oficiales juzgan lo que enviamos y leen lo que respondemos. No llama a ningún proveedor.
   contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - *checkout
       - *uv
@@ -76,6 +76,20 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci --prefix tests/javascript --ignore-scripts --no-audit --no-fund
+      # Los de Java y Go (T2-11). Maven exige el hash de cada archivo (tests/java/checksums), y Go,
+      # los de go.sum.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: mvn -B -q dependency:copy-dependencies -DincludeScope=runtime
+        working-directory: tests/java
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tests/go/go.mod
+          cache-dependency-path: tests/go/go.sum
+      - run: go mod download
+        working-directory: tests/go
       - run: uv run --group contract pytest tests/test_contract.py
 
   # Toda la historia, no solo el último commit: borrar un secreto no lo retira.

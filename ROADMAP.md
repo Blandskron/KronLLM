@@ -68,7 +68,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 | T0-06 | Respuestas reales | — | Las pruebas del [modelo canónico](docs/arquitectura.md#modelo-canónico) se repiten con respuestas grabadas de proveedores reales (P-04) | M |
 | T2-09 | Catálogo y comprobación de capacidades | — | Las capacidades ya se declaran por alias y se cumplen; falta que KronLLM traiga datos con fecha y origen para los modelos más usados, y comprobar uno a petición, que puede costar | M |
 | T2-10 | Consola mínima | — | Proveedores, alias, claves y consumo; la primera respuesta sin terminal; claro y oscuro | L |
-| T2-11 | Ejemplos en Java, .NET, Go y LangChain | — | Cada uno se ejecuta en la CI contra la imagen | M |
+| T2-11 | Ejemplo en .NET | — | Java, Go y LangChain ya están en el manual y la CI los ejecuta; falta .NET, con el paquete `OpenAI` y sus dependencias con hash | S |
 
 ## E3. Aguanta fallos
 
