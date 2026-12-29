@@ -9,12 +9,19 @@ from itertools import islice
 from threading import Condition, Thread
 from uuid import UUID
 
-from django.db import InterfaceError, OperationalError, close_old_connections, connections
+from django.db import (
+    InterfaceError,
+    OperationalError,
+    close_old_connections,
+    connections,
+    transaction,
+)
 
 from access.keys import Caller
 from catalog.models import PriceVersion
 from catalog.prices import in_force
 from protocol.model import Usage
+from usage.budgets import settle
 from usage.cost import cost
 from usage.models import RequestRecord
 
@@ -124,8 +131,11 @@ def priced(rows: Sequence[RequestRecord]) -> None:
 
 def store(rows: Sequence[RequestRecord]) -> None:
     priced(rows)
-    # Si un corte deja la duda de si se guardó, repetirlo no la cuenta dos veces.
-    RequestRecord.objects.across_organizations().bulk_create(rows, ignore_conflicts=True)
+    # Juntos: si falla, se repite todo y nada se liquida dos veces.
+    with transaction.atomic():
+        settle(rows)
+        # Si un corte deja la duda de si se guardó, repetirlo no la cuenta dos veces.
+        RequestRecord.objects.across_organizations().bulk_create(rows, ignore_conflicts=True)
 
 
 class Recorder:

@@ -107,6 +107,7 @@ Una orden que falla termina con 1 y escribe en la salida de errores `kronllm: [c
 | `access` | El propietario, su contraseña o una clave de API | Lo que dice el mensaje |
 | `installation` | Instalar, copiar o restaurar | Lo que dice el mensaje |
 | `usage` | Lo que se pide a `kronllm usage` | Lo que dice el mensaje |
+| `budget` | Un presupuesto mal escrito o que no existe | Lo que dice el mensaje; `budgets list` dice cuáles hay |
 | `tenancy` | Una organización o un proyecto que no existe o ya existe | Lo que dice el mensaje; `orgs list` y `projects list` dicen cuáles hay |
 | `invalid` | Un valor que no cumple las reglas, como una contraseña corta | Cambiarlo |
 | `order` | Algo que da quien escribe la orden, como `--password-file` cuando no hay terminal | Lo que dice el mensaje |
@@ -310,6 +311,8 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
 | `rate_limited` | 429 | Tu clave, o los destinos de ese alias, van al límite de peticiones por minuto o a la vez que fijó quien administra. `retry-after` dice cuánto esperar; los SDK de OpenAI lo respetan solos |
 | `idempotency_key_reused`, `idempotency_in_progress` | 422, 409 | Esa `Idempotency-Key` ya se usó con otro cuerpo, o la primera petición con ella sigue en curso pasado el tiempo límite |
+| `budget_exceeded` | 429 | Se acabó el presupuesto del mes de tu clave, su proyecto o su organización. No se arregla esperando un poco: lo cambia quien administra |
+| `budget_unpriced` | 503 | Hay presupuesto y ningún destino de ese alias tiene precio: lo arregla quien administra |
 | `provider_paused` | 503 | Los destinos de ese alias fallan una y otra vez, y KronLLM espera antes de volver a probar. `retry-after` dice cuánto |
 | `provider_interrupted`, `provider_failed` | 502 | **Pudo cobrarse.** No lo repitas sin que lo decida una persona |
 | `provider_quota`, `provider_credential`, `provider_model_not_found`, `provider_blocked`, `credential_unreadable` | 502; el último, 503 | Lo arregla quien administra KronLLM |

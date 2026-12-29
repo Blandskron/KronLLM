@@ -83,8 +83,7 @@ Sin tareas pendientes: lo hecho está en el [CHANGELOG](CHANGELOG.md), a la espe
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
 | T4-03 | Entrar con OpenID Connect | — | KronIAM y otro proveedor; el propietario local sigue entrando | M |
-| T4-05 | Presupuestos | — | Reserva previa por organización, proyecto y clave; exactos en los dos motores | L |
-| T4-06 | Avisos de consumo | T4-05 | Correo o webhook firmado, una vez por umbral | S |
+| T4-06 | Avisos de consumo | — | Correo o webhook firmado, una vez por umbral | S |
 | T4-07 | Mínimos de la organización | — | Modelos, frontera y topes que un proyecto solo puede endurecer | M |
 | T4-08 | API de administración y auditoría | — | Lo mismo que la consola; historial con filtros y exportación | M |
 | T4-09 | Panel de consumo y zona de pruebas | — | Por proyecto, modelo y proveedor; CSV; comparar dos modelos | M |

@@ -34,6 +34,7 @@ CODES = (
     ("installation.services.InstallationError", "installation"),
     ("usage.services.UsageError", "usage"),
     ("tenancy.services.TenancyError", "tenancy"),
+    ("usage.budgets.BudgetError", "budget"),
     ("django.core.exceptions.ValidationError", "invalid"),
     ("django.db.utils.Error", "database"),
 )
@@ -272,6 +273,31 @@ def _organization() -> Organization:
     from tenancy.services import organization
 
     return organization(_chosen)
+
+
+def _budgets(action: str, amount: str, currency: str, project: str | None, key: str | None) -> None:
+    from access.keys import find_key
+    from catalog.prices import shown
+    from tenancy.services import project as find_project
+    from usage.budgets import budgets, describe, remove_budget, set_budget
+
+    organization = _organization()
+    chosen = None if project is None else find_project(organization, project)
+    owner = None if key is None else find_key(organization, key)
+    if action == "set":
+        row = set_budget(organization, amount, currency, project=chosen, key=owner)
+        print(f"Presupuesto de {describe(row)}: {shown(row.limit)} {row.currency} al mes.")
+        return
+    if action == "remove":
+        remove_budget(organization, currency, project=chosen, key=owner)
+        print("Presupuesto quitado.")
+        return
+    rows = budgets(organization)
+    for row in rows:
+        amounts = f"gastado {shown(row.spent)}, reservado {shown(row.reserved)}"
+        print(f"{describe(row)}  {shown(row.limit)} {row.currency} al mes  {amounts}")
+    if not rows:
+        print("Sin presupuestos: «kronllm budgets set 50 USD».", file=sys.stderr)
 
 
 def _prices() -> None:
@@ -546,6 +572,26 @@ def _parser() -> argparse.ArgumentParser:
     started.add_argument("slug", metavar="identificador", help="en minúsculas, como «web»")
     started.add_argument("--name", default="", help="el nombre que se enseña")
     sorts.add_parser("list", help="Enseña los proyectos de la organización.")
+    money = order("budgets", "Presupuestos mensuales: al acabarse, 429 budget_exceeded.")
+    plans = money.add_subparsers(dest="action", metavar="acción", required=True)
+
+    def plan(name: str, text: str) -> argparse.ArgumentParser:
+        found = plans.add_parser(name, help=text, description=text, allow_abbrev=False)
+        if name != "list":
+            where = found.add_mutually_exclusive_group()
+            where.add_argument("--project", metavar="PROYECTO", help="de ese proyecto")
+            where.add_argument("--key", metavar="kllm_…", help="de esa clave")
+        return found
+
+    fixed = plan(
+        "set",
+        "Límite de gasto al mes; sin --project ni --key, de toda la organización.",
+    )
+    fixed.add_argument("amount", metavar="importe", help="como 50 o 12.5")
+    fixed.add_argument("currency", metavar="moneda", help="la de los precios, como USD")
+    plan("list", "Cada presupuesto con lo gastado y lo reservado este mes.")
+    dropped = plan("remove", "Quita un presupuesto.")
+    dropped.add_argument("currency", metavar="moneda")
     order("prices", "Precios por millón de tokens, con su origen y desde cuándo valen.")
     people = order("members", "Roles de las cuentas en la organización: admin, developer o viewer.")
     tasks = people.add_subparsers(dest="action", metavar="acción", required=True)
@@ -606,6 +652,14 @@ def _run(options: argparse.Namespace) -> int:
                     _list_keys()
                 case "revoke":
                     _revoke_key(options.identifier)
+        case "budgets":
+            _budgets(
+                options.action,
+                getattr(options, "amount", ""),
+                getattr(options, "currency", ""),
+                getattr(options, "project", None),
+                getattr(options, "key", None),
+            )
         case "prices":
             _prices()
         case "orgs":
@@ -667,6 +721,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from catalog.services import CatalogError
     from installation.services import InstallationError
     from tenancy.services import TenancyError
+    from usage.budgets import BudgetError
     from usage.services import UsageError
 
     global _chosen
@@ -679,6 +734,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         InstallationError,
         UsageError,
         TenancyError,
+        BudgetError,
     )
     try:
         with acting(Actor.TERMINAL):
