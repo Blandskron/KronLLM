@@ -194,7 +194,7 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 
 | Orden | Hace |
 |---|---|
-| `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--local`, a los que llevan a un proveedor `local`; con `--days`, caduca |
+| `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--local`, a los que llevan a un proveedor `local`; con `--days`, caduca; con `--per-minute` y `--at-once`, limita su ritmo |
 | `kronllm keys list` | Identificador, aplicación, estado, alias y caducidad. Nunca el secreto |
 | `kronllm keys revoke kllm_…` | La anula. Admite el identificador o la clave entera, si es lo que se ha filtrado |
 
@@ -202,6 +202,7 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 - **Sin `--alias` vale para todos,** también los que se creen después. Sin `--days` no caduca.
 - **Con `--local`, nada sale de tu red por ningún alias** ([ADR-10](#adr-10), [pruebas](../tests/test_server.py)). Se mira la frontera del destino en cada petición y al listar: un alias externo responde como uno que no existe, aunque la clave lo nombre. Si un proveedor pasa a `external`, deja de llegar en 5 segundos como mucho.
 - **Cambiarla sin cortes:** crea otra con el mismo nombre, ponla en la aplicación y revoca la anterior.
+- **Ritmo** ([código](../routing/pace.py), [pruebas](../tests/test_pace.py)): `--per-minute` es un cubo de fichas, que deja gastar de golpe lo ahorrado en el último minuto; `--at-once` cuenta lo que está en curso, un stream mientras dura. Pasarse da 429 `rate_limited` con `retry-after`, antes de leer el cuerpo. Un destino de un alias también admite `per_minute` y `at_once`: si va al límite se usa el siguiente, y sin ninguno, 429. En memoria de cada proceso, hasta T5-02.
 - **Revocar tarda 5 segundos como mucho.** El servidor comprueba las claves en memoria y las relee cada 2. La caducidad se mira en cada petición.
 - **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
 - **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.

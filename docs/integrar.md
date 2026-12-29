@@ -47,6 +47,7 @@ model = "llama3.2"
 | `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
 | `tools`, `images`, `json_schema`, `temperature` | Opcionales en un alias, `true` o `false`: si ese modelo admite herramientas, imágenes, un esquema para la respuesta y `temperature` con `top_p`. Sin decirlo, se envía y decide el proveedor. Con `false`, los tres primeros dan 400 `unsupported_capability` sin llegar al proveedor, y `temperature` y `top_p` se omiten y se avisa |
 | `destinations`, `allow_external` | En vez de `provider` y `model`, varios destinos: `destinations = [{ provider = "casa", model = "llama3.2" }, { provider = "nube", model = "llama-3.3-70b", priority = 2 }]`. Va primero el de menor `priority` y, entre iguales, al azar según `weight`. Las capacidades van dentro de cada destino. Si mezcla locales y externos, hace falta `allow_external = true`. [Más](arquitectura.md#alias-y-sus-revisiones) |
+| `per_minute`, `at_once` | Opcionales en un alias o en cada destino: cuántas peticiones por minuto y cuántas a la vez se le envían, como mucho. Si van al límite, se usa el siguiente destino; si no queda, 429 `rate_limited` con `retry-after` |
 | `retry_uncertain` | Opcional en un alias, `true` o `false`. Si un destino falla después de recibir la petición, y pudo cobrarla, con `true` se prueba el siguiente. Sin decirlo, no: podría pagarse dos veces. [Qué se reintenta](arquitectura.md#qué-se-reintenta) |
 | `context_window`, `max_output_tokens` | Opcionales en un alias, en tokens. Lo que con seguridad no cabe da 400 `context_length_exceeded` sin llegar al proveedor. KronLLM no recorta ni resume |
 
@@ -305,6 +306,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `not_found`, `method_not_allowed` | 404, 405 | Corregir la ruta o el método: solo existen las tres de arriba |
 | `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |
 | `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
+| `rate_limited` | 429 | Tu clave, o los destinos de ese alias, van al límite de peticiones por minuto o a la vez que fijó quien administra. `retry-after` dice cuánto esperar; los SDK de OpenAI lo respetan solos |
 | `provider_paused` | 503 | Los destinos de ese alias fallan una y otra vez, y KronLLM espera antes de volver a probar. `retry-after` dice cuánto |
 | `provider_interrupted`, `provider_failed` | 502 | **Pudo cobrarse.** No lo repitas sin que lo decida una persona |
 | `provider_quota`, `provider_credential`, `provider_model_not_found`, `provider_blocked`, `credential_unreadable` | 502; el último, 503 | Lo arregla quien administra KronLLM |

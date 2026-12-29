@@ -171,7 +171,15 @@ def _not_configured(error: ConfigurationError) -> Check:
     return Check("configuration", Status.ERROR, "invalid", str(error), fix)
 
 
-def _create_key(name: str, aliases: list[str] | None, days: int | None, *, local: bool) -> None:
+def _create_key(
+    name: str,
+    aliases: list[str] | None,
+    days: int | None,
+    *,
+    local: bool,
+    per_minute: int | None,
+    at_once: int | None,
+) -> None:
     from access.keys import create_key
     from catalog.services import check_aliases
     from tenancy.services import default_organization
@@ -183,7 +191,15 @@ def _create_key(name: str, aliases: list[str] | None, days: int | None, *, local
         lifetime = None if days is None else timedelta(days=days)
     except OverflowError:
         raise Mistake("--days es demasiado grande") from None
-    row, key = create_key(organization, name, aliases=aliases, lifetime=lifetime, local_only=local)
+    row, key = create_key(
+        organization,
+        name,
+        aliases=aliases,
+        lifetime=lifetime,
+        local_only=local,
+        per_minute=per_minute,
+        at_once=at_once,
+    )
     # Solo la clave va a la salida estándar, para guardarla sin enseñarla.
     print(key.reveal())
     print(f"{_describe(row)}. No se puede volver a enseñar.", file=sys.stderr)
@@ -193,6 +209,10 @@ def _describe(row: ApiKey) -> str:
     aliases = "todos los alias" if row.aliases is None else ", ".join(row.aliases)
     if row.local_only:
         aliases += ", solo locales"
+    if row.per_minute is not None:
+        aliases += f", {row.per_minute} por minuto"
+    if row.at_once is not None:
+        aliases += f", {row.at_once} a la vez"
     until = "no caduca" if row.expires_at is None else f"caduca el {row.expires_at:%Y-%m-%d}"
     return f"{row}  {row.name}  {row.state}  {aliases}  {until}"
 
@@ -417,6 +437,9 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("--days", type=int, metavar="DÍAS", help="caduca pasados estos días")
     text = 'solo proveedores con boundary = "local": nada sale de tu red por ningún alias'
     new.add_argument("--local", action="store_true", help=text)
+    text = "peticiones por minuto, como mucho; se pueden gastar de golpe las ahorradas"
+    new.add_argument("--per-minute", type=int, metavar="N", help=text)
+    new.add_argument("--at-once", type=int, metavar="N", help="peticiones en curso a la vez")
     action("list", "Enseña las claves, sin su secreto.")
     revoke = action("revoke", "Anula una clave en 5 segundos o menos.")
     revoke.add_argument("identifier", metavar="identificador", help="como kllm_…, de «keys list»")
@@ -465,7 +488,14 @@ def _run(options: argparse.Namespace) -> int:
         case "keys":
             match options.action:
                 case "create":
-                    _create_key(options.name, options.alias, options.days, local=options.local)
+                    _create_key(
+                        options.name,
+                        options.alias,
+                        options.days,
+                        local=options.local,
+                        per_minute=options.per_minute,
+                        at_once=options.at_once,
+                    )
                 case "list":
                     _list_keys()
                 case "revoke":
