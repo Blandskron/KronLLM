@@ -37,6 +37,9 @@ class Spent:
     model: str
     stream: bool = False
     usage: Usage = field(default_factory=Usage)
+    # Los enviados al proveedor, con reintentos y otros destinos (T3-02). Proveedor y modelo son
+    # los del último.
+    attempts: int = 0
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,7 @@ def _row(spent: Spent, ended: Ended) -> RequestRecord:
         alias=spent.alias,
         provider=spent.provider,
         model=spent.model,
+        attempts=spent.attempts,
         stream=spent.stream,
         status=ended.status,
         code=ended.code,

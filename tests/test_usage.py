@@ -74,7 +74,7 @@ def test_each_request_leaves_its_tokens_time_and_result(
         slow(chat(ANSWER), delay=0.2),
         slow(chat_stream("uno", "dos"), pause=0.1),
         embeddings([0.5]),
-        error(429),
+        error(429, Retry_After="999"),
     )
     client = serve()
     embed = {"model": "local", "input": PROMPT}

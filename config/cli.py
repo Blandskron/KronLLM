@@ -282,7 +282,7 @@ def _usage(days: int, by: str, *, each: bool, as_json: bool) -> None:
 
 
 def _request(row: RequestRecord) -> dict[str, object]:
-    names = ("kind", "alias", "provider", "model", "stream", "status", "code")
+    names = ("kind", "alias", "provider", "model", "stream", "attempts", "status", "code")
     tokens = ("input", "cache_read", "cache_write", "output", "reasoning")
     return {
         "time": row.started_at.isoformat(),

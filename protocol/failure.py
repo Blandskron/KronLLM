@@ -52,3 +52,5 @@ class UpstreamFailure(ProtocolError):
         self.status = status
         self.code = code  # ya pasado por ``label``
         self.retry_after = retry_after  # segundos que pide esperar
+        # KronLLM ya lo intentó otra vez: que la aplicación no repita también (T3-02).
+        self.retried = False

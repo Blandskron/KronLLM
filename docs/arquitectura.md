@@ -183,7 +183,7 @@ Un alias lleva a uno o varios destinos: un modelo de un proveedor cada uno ([có
 | `kronllm alias use asistente 3` | Vuelve a la revisión 3, o pasa a otra que exista. Las aplicaciones no se enteran |
 
 - **Orden:** primero los de menor `priority`. Entre los de la misma, al azar según su `weight`: con 3 y 1, el primero va delante tres de cada cuatro veces.
-- **Se usa el primero que puede cumplir lo pedido:** se salta uno que, según lo declarado, no admite lo que pide la petición o no cabe ([capacidades](#capacidades)). Si ninguno puede, el error es el del primero. El fallback ante un fallo del proveedor es T3-02.
+- **Se usa el primero que puede cumplir lo pedido:** se salta uno que, según lo declarado, no admite lo que pide la petición o no cabe ([capacidades](#capacidades)). Si ninguno puede, el error es el del primero. Si el elegido falla, el siguiente, como dice [qué se reintenta](#qué-se-reintenta).
 - **Permiso y frontera en cada destino:** una clave `--local` solo llega a los destinos locales del alias. `/v1/models` enseña lo que admiten los destinos a los que llega la clave, sin nombrarlos.
 - **Mezclar locales y externos se declara** con `allow_external = true` ([ADR-10](#adr-10)). Sin eso, `apply` lo rechaza, y `alias use` no vuelve a una revisión que ahora los mezcla.
 - **El archivo manda:** tras `alias use`, el próximo `apply` publica otra vez lo que dice `kronllm.toml`, si es distinto.
@@ -229,7 +229,7 @@ sequenceDiagram
   G->>B: liquidar: tokens, costo, intentos
 ```
 
-**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) se elige el destino como dice [Alias y sus revisiones](#alias-y-sus-revisiones) y se hace un intento: el reintento y el presupuesto del dibujo son de la E3 y la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
+**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) se elige el destino como dice [Alias y sus revisiones](#alias-y-sus-revisiones) y se reintenta como dice [qué se reintenta](#qué-se-reintenta). El presupuesto del dibujo es de la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
 
 1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo. Las credenciales se recuerdan abiertas mientras no cambien, así que rotar la clave maestra no para el servidor. Una que no se pueda abrir solo deja sin servicio a sus alias.
 2. **Permiso en cada destino.** Se comprueba en todos los despliegues candidatos, también en los de fallback.
@@ -383,7 +383,13 @@ Primero se filtra y después se elige: permitido para la clave, dentro de la [fr
 | Con contenido ya enviado al cliente | No | No |
 | Petición con herramientas que ejecuta el proveedor | Solo si no se llegó a conectar | Igual |
 
+**Hoy** ([reglas](../routing/retry.py), [código](../gateway/app.py), [pruebas](../tests/test_retries.py)) se cumple la tabla salvo la última fila: KronLLM todavía no envía herramientas que ejecute el proveedor.
+
 - Dos reintentos como máximo por petición, en total, y siempre dentro del plazo del cliente.
+- **Con otro destino esperando, el mismo se repite una vez:** los dos reintentos no se gastan en uno que no responde.
+- **Lo que pudo cobrarse** pasa a otro destino solo con `retry_uncertain = true` en el alias. Al mismo, nunca.
+- **Si KronLLM ya repitió,** la respuesta lleva `x-should-retry: false`: el SDK no lo repite además, y el proveedor no recibe seis intentos en vez de tres.
+- **Lo que solo arregla quien administra** (credencial, saldo, modelo que no existe) deja un aviso en el registro, `kronllm.provider`, sin contenido.
 - **Espera:** exponencial y con azar completo: entre cero y `0,5 s × 2ⁿ`, 8 s como mucho. `retry-after` manda sobre ella; si no cabe en el plazo, no se espera: otro despliegue o error. Un 429 no se clasifica solo por su número.
 - **Repetir un 502 o un 504 en el mismo sitio, como hacen muchos clientes, puede pagar dos veces.** Por eso no se hace ([ADR-09](#adr-09)).
 - Cada intento se registra y se paga por separado.
@@ -504,6 +510,7 @@ Cada petición de chat o embeddings que llega a un alias deja una fila: alias, c
 - **«Fallidas»** incluye las que abandonó la aplicación.
 - **No se cuentan** las que no llegan a un alias: sin clave, con un modelo desconocido o mal escritas. Están en el [registro](#registros).
 - **`first_ms`** es lo que tarda en empezar un stream; `duration_ms`, todo.
+- **`attempts`** cuenta los envíos al proveedor, con reintentos y otros destinos; `provider` y `model` son los del último. Cero si no se llegó a enviar; vacío en las de antes de contarlos.
 - **Se escribe por lotes cada segundo** ([ADR-03](#adr-03)). Al apagar se guarda lo pendiente, con 5 segundos de margen; lo que no quepa se dice en el registro. Si el proceso muere de golpe se pierde lo último, un segundo más o menos.
 - **Sin costo** ni caducidad todavía.
 

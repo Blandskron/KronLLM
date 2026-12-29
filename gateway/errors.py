@@ -1,7 +1,8 @@
 """Cada fallo, con la forma de OpenAI y un código propio y estable.
 
 Los SDK de OpenAI repiten por su cuenta un 408, un 409, un 429 y cualquier 5xx. Si la petición pudo
-cobrarse, o repetirla no arregla nada, se les pide que no lo hagan con ``x-should-retry``.
+cobrarse, repetirla no arregla nada o KronLLM ya la repitió, se les pide que no lo hagan con
+``x-should-retry``.
 """
 
 import logging
@@ -87,7 +88,8 @@ def describe(error: Exception) -> ApiError:
 
 def _upstream(error: UpstreamFailure) -> ApiError:
     known = UPSTREAM[error.kind]
-    headers = {} if known.again else dict(NO_RETRY)
+    # Si KronLLM ya repitió, que el SDK no lo haga también: cada intento llega al proveedor.
+    headers = {} if known.again and not error.retried else dict(NO_RETRY)
     if known.again and error.retry_after is not None:
         headers["retry-after"] = str(math.ceil(error.retry_after))
     # Su código solo lleva letras y guiones bajos, y ayuda: «context_length_exceeded».

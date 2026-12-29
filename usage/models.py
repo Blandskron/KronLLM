@@ -23,6 +23,9 @@ class RequestRecord(OrganizationOwned):
     provider = models.CharField("proveedor", max_length=63)
     model = models.CharField("modelo", max_length=200)
     stream = models.BooleanField("por partes")
+    # Los enviados al proveedor, con reintentos y otros destinos (T3-02). Nulo, de antes de
+    # contarlos; cero, si no se llegó a enviar.
+    attempts = models.PositiveSmallIntegerField("intentos", null=True)
     status = models.PositiveSmallIntegerField("estado HTTP")
     # El código del error, o vacío si fue bien.
     code = models.CharField("resultado", max_length=50, blank=True)
