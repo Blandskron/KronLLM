@@ -12,8 +12,8 @@ from django.db import DatabaseError
 from access.keys import list_keys
 from access.models import ApiKey
 from catalog.connection import Connection, Outcome, check_connection
-from catalog.models import Alias, Provider
-from catalog.services import CatalogError
+from catalog.models import Alias, Destination, Provider
+from catalog.services import CatalogError, published
 from core import master_key
 from core.master_key import MasterKeyError, MasterKeyMissing
 from installation.report import Check, Status, broken_key
@@ -84,18 +84,32 @@ def _catalog() -> Iterator[Check]:
         answers[name] = found
         status = Status.OK if found.outcome == Outcome.OK else Status.ERROR
         yield Check("provider", status, found.outcome, found.detail, FIXES.get(found.outcome), name)
-    aliases = list(
-        Alias.objects.in_organization(organization).select_related("provider").order_by("name")
-    )
+    aliases = list(Alias.objects.in_organization(organization).order_by("name"))
     for alias in aliases:
-        yield _alias(alias, answers.get(alias.provider.name))
+        yield _alias(alias, answers)
     if not aliases:
         fix = f"declara un proveedor y un alias en kronllm.toml y {APPLY}"
         yield Check("alias", Status.ERROR, "none", "todavía no hay ninguno", fix)
 
 
-def _alias(alias: Alias, answer: Connection | None) -> Check:
-    provider: Provider = alias.provider
+def _alias(alias: Alias, answers: dict[str, Connection]) -> Check:
+    """Cada destino de la revisión en uso; el primero que falla da el resultado (T3-01)."""
+    destinations = published(alias)
+    for destination in destinations:
+        if (
+            problem := _destination(alias, destination, answers.get(destination.provider.name))
+        ) is not None:
+            return problem
+    names = sorted({destination.provider.name for destination in destinations})
+    if len(destinations) == 1:
+        detail = f"lleva a un modelo que «{names[0]}» ofrece"
+    else:
+        detail = f"sus {len(destinations)} destinos están en la lista de su proveedor"
+    return Check("alias", Status.OK, "ok", detail, name=alias.name)
+
+
+def _destination(alias: Alias, destination: Destination, answer: Connection | None) -> Check | None:
+    provider: Provider = destination.provider
     if answer is None or answer.outcome != Outcome.OK:
         detail = f"no se ha podido mirar: falla su proveedor, «{provider.name}»"
         fix = "arregla antes el proveedor"
@@ -104,12 +118,11 @@ def _alias(alias: Alias, answer: Connection | None) -> Check:
         detail = f"«{provider.name}» no lista lo que se le pide: no se puede mirar"
         fix = "comprueba en el proveedor que existe; en Azure, el nombre del despliegue"
         return Check("alias", Status.WARNING, "not_checked", detail, fix, alias.name)
-    if not is_listed(provider.kind, alias.model, answer.models):
+    if not is_listed(provider.kind, destination.model, answer.models):
         detail = f"«{provider.name}» no incluye ese modelo en su lista"
         fix = f"pon en model, en kronllm.toml, uno que tenga y {APPLY}"
         return Check("alias", Status.WARNING, "model_not_listed", detail, fix, alias.name)
-    detail = f"lleva a un modelo que «{provider.name}» ofrece"
-    return Check("alias", Status.OK, "ok", detail, name=alias.name)
+    return None
 
 
 def _keys() -> Check:

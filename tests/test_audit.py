@@ -17,7 +17,7 @@ from access.services import AccessError, NewUser, create_owner, recover_owner
 from audit.models import AppendOnly, AuditEvent
 from audit.services import Actor, acting, events, record
 from catalog import services as catalog
-from catalog.services import CatalogError, save_alias, save_provider
+from catalog.services import CatalogError, save_alias, save_provider, use_revision
 from config import cli
 from core.master_key import load
 from core.master_key import read as load_key
@@ -76,10 +76,11 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
     def alias(model: str) -> Callable[[], object]:
         return lambda: save_alias(mine, "nuevo", provider="propio", model=model)
 
-    details = {"provider": "propio", "model": "uno"}
+    details = {"provider": "propio", "model": "uno", "revision": 1}
     assert told(alias("uno")) == [("alias.create", "nuevo", details)]
     assert told(alias("uno")) == []
-    assert told(alias("dos")) == [("alias.update", "nuevo", details | {"model": "dos"})]
+    changed = details | {"model": "dos", "revision": 2}
+    assert told(alias("dos")) == [("alias.update", "nuevo", changed)]
 
     # T2-09: declarar o quitar una capacidad también es un cambio, y se dice cuál.
     def declare() -> object:
@@ -91,6 +92,26 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
     assert said["capabilities"] == ["tools=false"]
     [(_, _, said)] = told(alias("dos"))
     assert said["capabilities"] == []
+
+    # T3-01: varios destinos se dicen uno por línea, y volver a una revisión también consta.
+    def several() -> object:
+        return save_alias(
+            mine,
+            "nuevo",
+            destinations=[
+                {"provider": "propio", "model": "uno"},
+                {"provider": "propio", "model": "dos", "priority": 2, "weight": 3},
+            ],
+        )
+
+    [(action, _, said)] = told(several)
+    assert (action, said["revision"]) == ("alias.update", 5)
+    assert said["destinations"] == [
+        "propio/uno priority=1 weight=1",
+        "propio/dos priority=2 weight=3",
+    ]
+    assert told(lambda: use_revision(mine, "nuevo", 1)) == [("alias.use", "nuevo", {"revision": 1})]
+    assert told(lambda: use_revision(mine, "nuevo", 1)) == []
 
 
 def test_keys(mine: Organization) -> None:

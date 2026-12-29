@@ -173,6 +173,21 @@ Con `--json` escribe `{"ok": …, "checks": […]}`. Cada elemento lleva `check`
 
 Si falla uno de los tres primeros, se detiene ahí: lo demás no se puede saber.
 
+### Alias y sus revisiones
+
+Un alias lleva a uno o varios destinos: un modelo de un proveedor cada uno ([código](../catalog/services.py), [orden](../routing/order.py), [pruebas](../tests/test_catalog.py)). Cada `apply` que lo cambia publica una revisión; las anteriores se guardan.
+
+| Orden | Hace |
+|---|---|
+| `kronllm alias revisions asistente` | Sus revisiones, la más nueva primero, con sus destinos y cuál está en uso |
+| `kronllm alias use asistente 3` | Vuelve a la revisión 3, o pasa a otra que exista. Las aplicaciones no se enteran |
+
+- **Orden:** primero los de menor `priority`. Entre los de la misma, al azar según su `weight`: con 3 y 1, el primero va delante tres de cada cuatro veces.
+- **Se usa el primero que puede cumplir lo pedido:** se salta uno que, según lo declarado, no admite lo que pide la petición o no cabe ([capacidades](#capacidades)). Si ninguno puede, el error es el del primero. El fallback ante un fallo del proveedor es T3-02.
+- **Permiso y frontera en cada destino:** una clave `--local` solo llega a los destinos locales del alias. `/v1/models` enseña lo que admiten los destinos a los que llega la clave, sin nombrarlos.
+- **Mezclar locales y externos se declara** con `allow_external = true` ([ADR-10](#adr-10)). Sin eso, `apply` lo rechaza, y `alias use` no vuelve a una revisión que ahora los mezcla.
+- **El archivo manda:** tras `alias use`, el próximo `apply` publica otra vez lo que dice `kronllm.toml`, si es distinto.
+
 ### Claves de API
 
 Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../tests/test_keys.py)).
@@ -214,7 +229,7 @@ sequenceDiagram
   G->>B: liquidar: tokens, costo, intentos
 ```
 
-**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) cada alias tiene un destino y se hace un intento: el reintento y el presupuesto del dibujo son de la E3 y la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
+**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) se elige el destino como dice [Alias y sus revisiones](#alias-y-sus-revisiones) y se hace un intento: el reintento y el presupuesto del dibujo son de la E3 y la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
 
 1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo. Las credenciales se recuerdan abiertas mientras no cambien, así que rotar la clave maestra no para el servidor. Una que no se pueda abrir solo deja sin servicio a sus alias.
 2. **Permiso en cada destino.** Se comprueba en todos los despliegues candidatos, también en los de fallback.
@@ -461,7 +476,8 @@ Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas s
 
 | Hecho | Cuándo |
 |---|---|
-| `provider.create`, `provider.update`, `alias.create`, `alias.update` | Cambia de verdad: repetir `apply` no deja rastro. Un alias con capacidades declaradas, o que deja de tenerlas, las dice |
+| `provider.create`, `provider.update`, `alias.create`, `alias.update` | Cambia de verdad: repetir `apply` no deja rastro. De un alias, la revisión que publica y sus destinos |
+| `alias.use` | Un alias pasa a otra revisión que ya existía |
 | `credential.set` | Se guarda una credencial. No dice cuál |
 | `api_key.create`, `api_key.revoke` | Con su parte pública |
 | `setup_code.issue`, `owner.create`, `owner.recover` | Con el identificador del propietario, no su correo |
@@ -613,7 +629,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 - **Porque** quien elige un modelo local suele hacerlo para que sus datos no salgan. KronCode ya lo prohíbe por contrato.
 - **Cómo:** `local` o `external` es un dato obligatorio del despliegue. Un alias que mezcle los dos exige activar «puede salir», y la consola lo muestra siempre.
 - `local` lo declara quien administra: KronLLM no puede saber qué hay detrás de una dirección privada.
-- **Hecho** con un destino por alias: la frontera va en el proveedor, y una clave `--local` solo llega a los `local` ([código](../access/keys.py), [pruebas](../tests/test_keys.py)). Los alias que mezclen destinos llegan con T3-01.
+- **Hecho** con un destino por alias: la frontera va en el proveedor, y una clave `--local` solo llega a los `local` ([código](../access/keys.py), [pruebas](../tests/test_keys.py)). Un alias puede mezclar destinos locales y externos solo con `allow_external = true`, y una clave `--local` sigue llegando solo a los locales.
 
 ### ADR-11
 

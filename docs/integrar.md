@@ -46,6 +46,7 @@ model = "llama3.2"
 | `boundary` | `local` si lo que se le envía no sale de tu red, o `external`, que es lo que vale si no se dice. Lo declaras tú: KronLLM no puede comprobarlo. Ollama también ejecuta modelos en su nube: con `local`, usa solo modelos descargados |
 | `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
 | `tools`, `images`, `json_schema`, `temperature` | Opcionales en un alias, `true` o `false`: si ese modelo admite herramientas, imágenes, un esquema para la respuesta y `temperature` con `top_p`. Sin decirlo, se envía y decide el proveedor. Con `false`, los tres primeros dan 400 `unsupported_capability` sin llegar al proveedor, y `temperature` y `top_p` se omiten y se avisa |
+| `destinations`, `allow_external` | En vez de `provider` y `model`, varios destinos: `destinations = [{ provider = "casa", model = "llama3.2" }, { provider = "nube", model = "llama-3.3-70b", priority = 2 }]`. Va primero el de menor `priority` y, entre iguales, al azar según `weight`. Las capacidades van dentro de cada destino. Si mezcla locales y externos, hace falta `allow_external = true`. [Más](arquitectura.md#alias-y-sus-revisiones) |
 | `context_window`, `max_output_tokens` | Opcionales en un alias, en tokens. Lo que con seguridad no cabe da 400 `context_length_exceeded` sin llegar al proveedor. KronLLM no recorta ni resume |
 
 - **La clave la guarda el usuario en ese archivo.** No se la pidas en la conversación.

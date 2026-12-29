@@ -38,8 +38,8 @@ class Entry:
     # Cómo nombrarla en un error.
     where: str
     fields: Mapping[str, str]
-    # Las capacidades de un alias: sí o no, y números.
-    capabilities: Mapping[str, object] = field(default_factory=dict)
+    # Lo que no es texto: en un alias, sus capacidades, ``destinations`` y ``allow_external``.
+    typed: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -91,9 +91,21 @@ def read(path: Path) -> Declaration:
         _entries(
             found, "providers", PROVIDER, {"kind"}, {"base_url", "credential_file", "boundary"}
         ),
-        _entries(found, "aliases", ALIAS, {"provider", "model"}, set(), {*FEATURES, *LIMITS}),
+        _aliases(found),
         path.absolute().parent,
     )
+
+
+def _aliases(found: Mapping[str, Any]) -> tuple[Entry, ...]:
+    """Con un destino, ``provider`` y ``model``; con varios, ``destinations`` (T3-01)."""
+    typed = {*FEATURES, *LIMITS, "destinations", "allow_external"}
+    entries = _entries(found, "aliases", ALIAS, set(), {"provider", "model"}, typed)
+    for entry in entries:
+        if "destinations" in entry.typed:
+            continue
+        if missing := sorted({"provider", "model"} - entry.fields.keys()):
+            raise CatalogError(f"{entry.where}: falta {', '.join(missing)}, o destinations")
+    return entries
 
 
 def _entries(
@@ -159,9 +171,7 @@ def apply(organization: Organization, declaration: Declaration) -> list[Applied]
                 )
         for entry in declaration.aliases:
             with _naming(entry):
-                save_alias(
-                    organization, entry.name, **entry.fields, capabilities=entry.capabilities
-                )
+                _save_alias(organization, entry)
         after = _stored(organization)
     declared = {(PROVIDER, entry.name) for entry in declaration.providers}
     declared |= {(ALIAS, entry.name) for entry in declaration.aliases}
@@ -174,6 +184,27 @@ def apply(organization: Organization, declaration: Declaration) -> list[Applied]
         return Change.SAME if before[key] == after[key] else Change.UPDATED
 
     return [Applied(*key, change(key)) for key in after]
+
+
+def _save_alias(organization: Organization, entry: Entry) -> None:
+    typed = dict(entry.typed)
+    destinations = typed.pop("destinations", None)
+    allow_external = typed.pop("allow_external", False)
+    if not isinstance(allow_external, bool):
+        raise CatalogError("allow_external es true o false")
+    if destinations is not None and not isinstance(destinations, list):
+        raise CatalogError(
+            "destinations es una lista de destinos, como [{ provider = …, model = … }]"
+        )
+    save_alias(
+        organization,
+        entry.name,
+        provider=entry.fields.get("provider"),
+        model=entry.fields.get("model"),
+        capabilities=typed,
+        destinations=destinations,
+        allow_external=allow_external,
+    )
 
 
 @contextmanager
@@ -192,7 +223,4 @@ def _stored(organization: Organization) -> dict[tuple[str, str], object]:
     return {
         (PROVIDER, name): rest
         for name, *rest in providers.values_list("name", "kind", "base_url", "credential__sealed")
-    } | {
-        (ALIAS, name): rest
-        for name, *rest in aliases.values_list("name", "provider__name", "model", "capabilities")
-    }
+    } | {(ALIAS, name): rest for name, *rest in aliases.values_list("name", "revision")}

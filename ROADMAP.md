@@ -76,8 +76,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T3-01 | Alias con varios destinos | — | Prioridad y peso; publicar y volver atrás; permiso y frontera comprobados en cada destino | M |
-| T3-02 | Reintentos y fallback | T3-01 | Cada fila de [la tabla](docs/arquitectura.md#qué-se-reintenta) tiene su prueba; dos como máximo; cada intento, contado | L |
+| T3-02 | Reintentos y fallback | — | Cada fila de [la tabla](docs/arquitectura.md#qué-se-reintenta) tiene su prueba; dos como máximo; cada intento, contado | L |
 | T3-03 | Cortes | T3-02 | Abre, prueba y cierra por destino; cuentan también las respuestas vacías o que incumplen el esquema; una sola clave no lo abre para las demás | M |
 | T3-04 | Ritmo y concurrencia | — | Por clave y destino; `retry-after` en el 429 | M |
 | T3-05 | Duplicados | T3-02 | Con `Idempotency-Key`, de varias simultáneas solo una llega al proveedor; la misma clave con otro cuerpo es 422 | S |

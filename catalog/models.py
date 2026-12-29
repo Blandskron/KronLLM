@@ -63,15 +63,15 @@ class Credential(OrganizationOwned):
 
 
 class Alias(OrganizationOwned):
-    """El nombre que usan las aplicaciones como ``model``. Lleva a un solo destino (T3-01)."""
+    """El nombre que usan las aplicaciones como ``model``. Lleva a los destinos de una revisión.
+
+    Publicar crea una revisión, y volver atrás es elegir otra: las anteriores no se borran.
+    """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField("nombre", max_length=63)
-    provider = models.ForeignKey(Provider, on_delete=models.PROTECT, related_name="aliases")
-    model = models.CharField("modelo", max_length=200)
-    # Lo que quien administra declaró que admite (``protocol.capabilities``). Lo que falta, se
-    # desconoce.
-    capabilities = models.JSONField("capacidades", default=dict, blank=True)
+    # La revisión que se usa ahora.
+    revision = models.PositiveIntegerField("revisión", default=1)
     created_at = models.DateTimeField("creado", auto_now_add=True)
 
     class Meta:
@@ -88,3 +88,54 @@ class Alias(OrganizationOwned):
 
     def __str__(self) -> str:
         return self.name
+
+
+class Revision(OrganizationOwned):
+    """Una versión de adónde lleva un alias. No cambia: otra versión es otra revisión."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    alias = models.ForeignKey(Alias, on_delete=models.CASCADE, related_name="revisions")
+    number = models.PositiveIntegerField("número")
+    # ADR-10: si mezcla destinos locales y externos, alguien lo declaró.
+    allow_external = models.BooleanField("puede salir", default=False)
+    created_at = models.DateTimeField("creada", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "revisión"
+        verbose_name_plural = "revisiones"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["alias", "number"], name="revision_unique_number"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.alias_id} #{self.number}"
+
+
+class Destination(OrganizationOwned):
+    """Un modelo de un proveedor. Primero los de menor ``priority``; entre iguales, por peso."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    revision = models.ForeignKey(Revision, on_delete=models.CASCADE, related_name="destinations")
+    provider = models.ForeignKey(Provider, on_delete=models.PROTECT, related_name="destinations")
+    model = models.CharField("modelo", max_length=200)
+    priority = models.PositiveSmallIntegerField("prioridad", default=1)
+    weight = models.PositiveSmallIntegerField("peso", default=1)
+    # Lo que quien administra declaró que admite (``providers.capabilities``). Lo que falta, se
+    # desconoce.
+    capabilities = models.JSONField("capacidades", default=dict, blank=True)
+
+    class Meta:
+        verbose_name = "destino"
+        verbose_name_plural = "destinos"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["revision", "provider", "model"], name="destination_unique_target"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(priority__gte=1), name="destination_priority"
+            ),
+            models.CheckConstraint(condition=models.Q(weight__gte=1), name="destination_weight"),
+        ]
+
+    def __str__(self) -> str:
+        return self.model

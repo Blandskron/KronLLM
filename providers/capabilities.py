@@ -6,7 +6,7 @@ avisa.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
@@ -62,6 +62,20 @@ class Capabilities:
 
 
 UNKNOWN = Capabilities()
+
+
+def common(found: Sequence[Capabilities]) -> Capabilities:
+    """Lo que vale para todos: un sí o un no si todos lo dicen igual; de un límite, el menor."""
+    merged: dict[str, bool | int] = {}
+    for name in FEATURES:
+        values = {capabilities.feature(name) for capabilities in found}
+        if len(values) == 1 and (value := values.pop()) is not None:
+            merged[name] = value
+    for name in LIMITS:
+        limits = [capabilities.limit(name) for capabilities in found]
+        if limits and all(limit is not None for limit in limits):
+            merged[name] = min(limit for limit in limits if limit is not None)
+    return Capabilities(merged)
 
 
 def judge(call: Call, capabilities: Capabilities) -> Lossy[Call]:

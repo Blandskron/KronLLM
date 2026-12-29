@@ -33,6 +33,7 @@ from protocol.model import Call, Effect, Loss
 from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
 from providers import capabilities
 from providers.adapter import Target
+from routing.order import order
 from usage.recorder import Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
@@ -154,14 +155,16 @@ class _Gateway:
             raise Gone from None
         return as_object(loads(bytes(body), "body", unique=True), "body")
 
-    def _find(self, caller: Caller, routes: Routes, alias: str) -> Route:
-        route = routes.find(caller.organization_id, alias)
-        if route is None or not caller.may_use(alias, route.boundary):
+    def _find(self, caller: Caller, routes: Routes, alias: str) -> list[Route]:
+        """Los destinos que la clave puede usar, en el orden en que se prueban (T3-01)."""
+        found = routes.find(caller.organization_id, alias)
+        allowed = [r for r in found.routes if caller.may_use(alias, r.boundary)] if found else []
+        if not allowed:
             # Lo mismo si no existe que si no se puede usar. Y sin repetirlo: pudo ser una clave.
             text = "ese modelo no existe o tu clave no puede usarlo: mira /v1/models"
             raise ApiError(404, "model_not_found", text, "model")
-        note(alias=route.alias)
-        return route
+        note(alias=alias)
+        return order(allowed)
 
     async def _spending(self, request: Request) -> tuple[Caller, Routes]:
         """Para lo que gasta: si ya no se puede anotar, no se gasta."""
@@ -186,9 +189,11 @@ class _Gateway:
 
     async def models(self, request: Request) -> Response:
         caller, routes = await self._enter(request)
-        mine = routes.of(caller.organization_id)
-        known = [_model(r) for r in mine if caller.may_use(r.alias, r.boundary)]
-        return _json({"object": "list", "data": list[Json](known)})
+        known: list[Json] = []
+        for found in routes.of(caller.organization_id):
+            if allowed := [r for r in found.routes if caller.may_use(found.alias, r.boundary)]:
+                known.append(_model(allowed))
+        return _json({"object": "list", "data": known})
 
     async def model(self, request: Request) -> Response:
         caller, routes = await self._enter(request)
@@ -200,17 +205,12 @@ class _Gateway:
         alias, parsed = chat_completions.parse_request(body)
         call, losses = parsed.value, parsed.losses
         note(stream=call.stream)
-        route = self._find(caller, routes, alias)
+        route, call, losses, problem = _choose(self._find(caller, routes, alias), call, losses)
         spent = self._spent(request, caller, route, "chat")
         spent.stream = call.stream
+        if problem is not None:
+            raise problem
         target = self._target(route)
-        judged = capabilities.judge(call, route.capabilities)
-        call, losses = judged.value, (*losses, *judged.losses)
-        if broken := tuple(loss for loss in losses if loss.effect is Effect.CONTRACT):
-            raise CannotExpress(broken)
-        if (param := capabilities.overflow(call, route.capabilities)) is not None:
-            text = f"no cabe en el contexto del modelo, según lo declarado de «{alias}»"
-            raise ApiError(400, "context_length_exceeded", text, param)
         if not call.stream:
             work = self._complete(route, target, call, losses, spent)
             return await _unless_gone(request.receive, work)
@@ -226,7 +226,7 @@ class _Gateway:
     async def embed(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
         alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
-        route = self._find(caller, routes, alias)
+        route = self._find(caller, routes, alias)[0]
         spent = self._spent(request, caller, route, "embeddings")
         target = self._target(route)
 
@@ -338,10 +338,34 @@ def _stream_start(headers: dict[str, str]) -> Message:
     return {"type": "http.response.start", "status": 200, "headers": encoded}
 
 
-def _model(route: Route) -> Object:
-    about: Object = {"id": route.alias, "object": "model", "created": route.created}
-    # Lo que se sabe que admite, y de dónde sale. Lo desconocido no aparece.
-    return {**about, "owned_by": "kronllm", "capabilities": route.capabilities.known()}
+def _model(routes: list[Route]) -> Object:
+    first = routes[0]
+    about: Object = {"id": first.alias, "object": "model", "created": first.created}
+    # Lo que se sabe que admite cualquiera de sus destinos, y de dónde sale. Sin nombrarlos.
+    known = capabilities.common([route.capabilities for route in routes]).known()
+    return {**about, "owned_by": "kronllm", "capabilities": known}
+
+
+def _choose(
+    candidates: list[Route], call: Call, losses: tuple[Loss, ...]
+) -> tuple[Route, Call, tuple[Loss, ...], Exception | None]:
+    """El primer destino que puede cumplir lo pedido (ADR-08). Si ninguno, el primero y por qué."""
+    first: tuple[Route, Call, tuple[Loss, ...], Exception | None] | None = None
+    for route in candidates:
+        judged = capabilities.judge(call, route.capabilities)
+        lost = (*losses, *judged.losses)
+        problem: Exception | None = None
+        if broken := tuple(loss for loss in lost if loss.effect is Effect.CONTRACT):
+            problem = CannotExpress(broken)
+        elif (param := capabilities.overflow(judged.value, route.capabilities)) is not None:
+            text = f"no cabe en el contexto del modelo, según lo declarado de «{route.alias}»"
+            problem = ApiError(400, "context_length_exceeded", text, param)
+        if problem is None:
+            return route, judged.value, lost, None
+        first = first or (route, judged.value, lost, problem)
+    if first is None:
+        raise LookupError("un alias sin destinos no llega aquí")
+    return first
 
 
 type Handler = Callable[[Request], Awaitable[Response]]
