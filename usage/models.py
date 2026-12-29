@@ -87,6 +87,8 @@ class Budget(OrganizationOwned):
     period_start = models.DateField("desde")
     spent = models.BigIntegerField("gastado", default=0)
     reserved = models.BigIntegerField("reservado", default=0)
+    # T4-06: porcentajes del límite que avisan por el webhook, una vez al mes cada uno.
+    alerts = models.JSONField("avisos", default=list)
     created_at = models.DateTimeField("creado", auto_now_add=True)
 
     class Meta:
@@ -118,3 +120,33 @@ class Reservation(OrganizationOwned):
 
     def __str__(self) -> str:
         return str(self.request_id)
+
+
+class BudgetAlert(OrganizationOwned):
+    """Un umbral alcanzado en un mes (T4-06). Uno por presupuesto, mes y umbral: se avisa una vez.
+
+    Se envía después, por el webhook. ``next_at`` reparte el envío entre procesos y espera entre
+    intentos.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    budget = models.ForeignKey(Budget, on_delete=models.CASCADE, related_name="+")
+    period_start = models.DateField("mes")
+    threshold = models.PositiveSmallIntegerField("umbral")
+    spent = models.BigIntegerField("gastado")
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+    next_at = models.DateTimeField("siguiente intento", db_index=True)
+    attempts = models.PositiveSmallIntegerField("intentos", default=0)
+    sent_at = models.DateTimeField("enviado", null=True)
+
+    class Meta:
+        verbose_name = "aviso de consumo"
+        verbose_name_plural = "avisos de consumo"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["budget", "period_start", "threshold"], name="alert_once_per_threshold"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.threshold}%"

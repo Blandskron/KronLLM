@@ -44,6 +44,7 @@ ACROSS: set[str] = {
     "catalog/services.py",  # la clave maestra es una para toda la instancia
     "usage/recorder.py",  # un lote lleva peticiones de varias, cada una con la suya
     "usage/budgets.py",  # como el lote: cada presupuesto y reserva, por su clave primaria
+    "catalog/webhooks.py",  # la clave maestra es una para toda la instancia
 }
 
 

@@ -39,6 +39,7 @@ from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
 from gateway.idempotency import VALID, Found, Idempotency, Recording, fingerprint
 from gateway.journal import CLIENT_CLOSED, SPENT, Journal
+from gateway.notify import Notifier
 from gateway.snapshot import Shared, Snapshot, snapshots
 from protocol.events import BlockDelta, BlockStart, Event, Finished
 from protocol.failure import Kind, UpstreamFailure
@@ -781,16 +782,19 @@ def create_app(
     health = Shared(failing, "health")
     recorder = Recorder()
     gateway = _Gateway(current, recorder, outbound, limits)
+    notifier = Notifier(outbound)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         recorder.start()
+        notifier.start()
         try:
             yield
         finally:
             # A la vez: si la base no responde, cada uno espera hasta 5 segundos.
             saved = asyncio.to_thread(recorder.close)
-            await asyncio.gather(current.close(), health.close(), gateway.close_budgets(), saved)
+            closing = (current.close(), health.close(), gateway.close_budgets(), notifier.close())
+            await asyncio.gather(*closing, saved)
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)

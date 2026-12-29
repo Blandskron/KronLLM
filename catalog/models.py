@@ -182,3 +182,26 @@ class PriceVersion(OrganizationOwned):
 
     def __str__(self) -> str:
         return f"{self.provider} {self.model} {self.since:%Y-%m-%d}"
+
+
+class Webhook(OrganizationOwned):
+    """Adónde avisar de lo que pasa en la organización (T4-06). Uno por organización.
+
+    El secreto con que se firma cada aviso se guarda cifrado, como una credencial, y solo se enseña
+    al crearlo.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    url = models.CharField("dirección", max_length=500)
+    sealed = models.TextField(editable=False)
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "webhook"
+        verbose_name_plural = "webhooks"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=["organization"], name="webhook_one_per_organization"),
+        ]
+
+    def __str__(self) -> str:
+        return self.url
