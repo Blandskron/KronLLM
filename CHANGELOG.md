@@ -4,6 +4,8 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Cada fallo de una orden escribe `kronllm: [código] mensaje`, con un código estable que el [manual](docs/integrar.md#errores-de-las-órdenes) explica. Es incompatible para quien leyera el mensaje justo después de `kronllm: `.
+- El manual tiene también un ejemplo en JavaScript, y la CI ejecuta los dos, el de Python y el de JavaScript, con los SDK oficiales.
 - `kronllm guide` escribe el manual de integración, y `kronllm guide --compose` su `compose.yaml` con la imagen de esa versión, sin el repositorio ni configuración. Van dentro del paquete, copiados al construirlo.
 - La CI ejecuta tal cual cada orden del paso 1 del [manual](docs/integrar.md), Compose y copia incluidos, y su ejemplo en Python con el SDK de OpenAI. Las órdenes del manual son ahora concretas: la clave va a `kronllm/clave`, y las copias, a `copias/` y `claves/`, que Git ignora.
 - `compose.yaml`: un servicio y un volumen, en `127.0.0.1:8070`. `docker compose up -d --wait` lo deja listo desde un volumen vacío, con Ollama del propio equipo autorizado. Comprobado en Linux; en Windows y macOS, todavía no.
