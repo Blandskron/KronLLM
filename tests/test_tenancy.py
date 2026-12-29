@@ -18,7 +18,7 @@ from django.test.utils import CaptureQueriesContext
 from access.models import AttemptCounter, User
 from audit.models import AuditEvent
 from installation.models import Installation
-from tenancy.models import Organization, OrganizationOwned, Project
+from tenancy.models import Lease, Organization, OrganizationOwned, Project
 from tenancy.scope import UnscopedQuery
 from tenancy.services import default_organization, default_project
 
@@ -32,6 +32,7 @@ PLATFORM: set[type[models.Model]] = {
     Session,  # es de una persona
     AttemptCounter,  # cuenta antes de saber quién es
     Installation,  # de la instancia
+    Lease,  # quién hace los trabajos de la instancia
     AuditEvent,  # también anota lo de la instancia, y sobrevive a lo que describe
     # Vienen con «django.contrib.auth» y no se usan: aquí los permisos los decide «access».
     *(Group, Permission, ContentType),

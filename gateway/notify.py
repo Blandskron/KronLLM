@@ -8,12 +8,16 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import platform
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 from catalog.webhooks import signature
 from core.net import NetworkError, Outbound, Request, Timeouts
+from tenancy.lease import hold, release
 from usage.budgets import Notice, close_connection, delivered, pending
 
 log = logging.getLogger("kronllm.notify")
@@ -21,11 +25,23 @@ EVERY = 5.0
 TIMEOUTS = Timeouts(connect=5, idle=10)
 
 
+WORK = "worker"
+
+
+def _who() -> str:
+    """Un nombre por proceso, para ver en la base quién tiene el trabajo."""
+    return f"{platform.node()[:40]}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+
 class Notifier:
+    """El trabajo del papel ``worker``. Con varios procesos, solo lo hace el que tiene la fila."""
+
     def __init__(self, outbound: Outbound) -> None:
         self._outbound = outbound
         self._thread = ThreadPoolExecutor(1, "kronllm-notify")
         self._task: asyncio.Task[None] | None = None
+        self.holder = _who()
+        self.active = False
 
     def start(self) -> None:
         self._task = asyncio.get_running_loop().create_task(self._run())
@@ -34,6 +50,10 @@ class Notifier:
         loop = asyncio.get_running_loop()
         while True:
             try:
+                self.active = await loop.run_in_executor(self._thread, hold, WORK, self.holder)
+                if not self.active:
+                    await asyncio.sleep(EVERY)
+                    continue
                 for notice in await loop.run_in_executor(self._thread, pending):
                     ok = await self.send(notice)
                     await loop.run_in_executor(self._thread, partial(delivered, notice.id, ok=ok))
@@ -63,6 +83,9 @@ class Notifier:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-        closing = asyncio.get_running_loop().run_in_executor(self._thread, close_connection)
+        loop = asyncio.get_running_loop()
+        leaving = loop.run_in_executor(self._thread, release, WORK, self.holder)
+        await asyncio.wait({leaving}, timeout=5)
+        closing = loop.run_in_executor(self._thread, close_connection)
         await asyncio.wait({closing}, timeout=5)
         self._thread.shutdown(wait=False, cancel_futures=True)

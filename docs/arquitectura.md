@@ -27,7 +27,16 @@ flowchart LR
   G --> P2[Modelos locales]
 ```
 
-Desde la 0.5, `kronllm serve --role` podrá separar `gateway`, `console` y `worker` en procesos distintos, con la misma imagen. Hasta entonces va todo en uno.
+`kronllm serve --role` separa los papeles en procesos distintos, con la misma imagen ([pruebas](../tests/test_workers.py)). Sin decirlo, `all`: todo en uno.
+
+| Papel | Hace |
+|---|---|
+| `all` | Atiende `/v1` y hace los trabajos de la instancia |
+| `gateway` | Solo atiende `/v1`. Se pueden poner varios |
+| `worker` | Solo los trabajos de la instancia, hoy los avisos de consumo. No abre puerto |
+
+- **Un solo `worker` activo** ([código](../tenancy/lease.py)): una fila con arrendamiento de 30 segundos. Quien la tiene la renueva en cada vuelta; si se cae, otro la toma cuando caduca, y al parar la deja. Con varios `all`, también trabaja uno solo.
+- **La consola** será otro papel cuando exista (T2-10).
 
 ### Módulos
 
@@ -285,7 +294,7 @@ sequenceDiagram
   G->>B: liquidar: tokens, costo, intentos
 ```
 
-**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) se elige el destino como dice [Alias y sus revisiones](#alias-y-sus-revisiones) y se reintenta como dice [qué se reintenta](#qué-se-reintenta). El presupuesto del dibujo es de la E4. `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
+**Hoy** ([código](../gateway/app.py), [pruebas](../tests/test_server.py)) se elige el destino como dice [Alias y sus revisiones](#alias-y-sus-revisiones) y se reintenta como dice [qué se reintenta](#qué-se-reintenta). El presupuesto del dibujo se reserva como dice [Costos y presupuestos](#costos-y-presupuestos). `kronllm serve` atiende en `127.0.0.1:8070`; con `--host 0.0.0.0`, desde fuera del equipo, y entonces hace falta un proxy con TLS.
 
 1. **Instantánea.** Claves, permisos, alias y credenciales se leen de una copia inmutable en memoria que se renueva al cambiar la configuración. Revocar una clave surte efecto en 5 segundos como máximo. Las credenciales se recuerdan abiertas mientras no cambien, así que rotar la clave maestra no para el servidor. Una que no se pueda abrir solo deja sin servicio a sus alias.
 2. **Permiso en cada destino.** Se comprueba en todos los despliegues candidatos, también en los de fallback.

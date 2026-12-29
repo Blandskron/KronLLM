@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Procesos separados: `kronllm serve --role gateway` solo atiende `/v1`, y `--role worker` solo hace los trabajos de la instancia. Una fila con arrendamiento deja un solo worker activo. Sin `--role`, todo en uno, como antes. Hay que ejecutar `kronllm migrate`.
 - Mínimos de la organización: `kronllm policy set` limita los destinos (`--model`), exige proveedores locales (`--local`) o pone un tope de salida (`--max-output`). Un proyecto solo puede endurecerlos. Hay que ejecutar `kronllm migrate`.
 - Avisos de consumo: `kronllm webhook set https://…` y `budgets set … --alert 80`. Al llegar a un umbral, un POST firmado con HMAC-SHA256, una vez por umbral y mes, con reintentos. Hay que ejecutar `kronllm migrate`.
 - Presupuestos mensuales con reserva previa: `kronllm budgets set 50 USD`, también por proyecto (`--project`) o por clave (`--key`). Antes de enviar se aparta el mayor costo posible; si no cabe, 429 `budget_exceeded`. Al guardar la petición se liquida el costo real. Hay que ejecutar `kronllm migrate`.

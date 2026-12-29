@@ -481,7 +481,7 @@ def _request(row: RequestRecord) -> dict[str, object]:
     }
 
 
-def _serve(host: str, port: int, *, migrate: bool) -> None:
+def _serve(host: str, port: int, *, migrate: bool, role: str = "all") -> None:
     import uvicorn
     from django.conf import settings
     from django.core.management import call_command
@@ -503,7 +503,16 @@ def _serve(host: str, port: int, *, migrate: bool) -> None:
     master_key.load(settings.KRONLLM)
     connections.close_all()
     logs.configure()
-    app = create_app(failing, settings.KRONLLM.private_providers)
+    if role == "worker":
+        import asyncio
+
+        from gateway.worker import work
+
+        print("KronLLM trabaja como worker. Se detiene con Ctrl+C.", file=sys.stderr)
+        with suppress(KeyboardInterrupt):
+            asyncio.run(work(settings.KRONLLM.private_providers))
+        return
+    app = create_app(failing, settings.KRONLLM.private_providers, worker=role == "all")
     server = uvicorn.Server(listen(app, host, port))
     where = f"[{host}]" if ":" in host else host
     print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)
@@ -592,6 +601,9 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
     text = "antes, prepara o actualiza la base, como «kronllm migrate»"
     serve.add_argument("--migrate", action="store_true", help=text)
+    text = "all, todo en uno; gateway, solo las peticiones; worker, solo los avisos"
+    roles = ("all", "gateway", "worker")
+    serve.add_argument("--role", choices=roles, default="all", help=text)
     health = order("health", "Dice si «serve», en este mismo equipo, está listo. Para la sonda.")
     health.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
     keys = order("keys", "Claves de API: con ellas entran las aplicaciones.")
@@ -720,7 +732,7 @@ def _run(options: argparse.Namespace) -> int:
         case "usage":
             _usage(options.days, options.by, each=options.each, as_json=options.json)
         case "serve":
-            _serve(options.host, options.port, migrate=options.migrate)
+            _serve(options.host, options.port, migrate=options.migrate, role=options.role)
         case "health":
             return _health(options.port)
         case "keys":
