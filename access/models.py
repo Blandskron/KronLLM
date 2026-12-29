@@ -32,7 +32,7 @@ class User(AbstractBaseUser):
     email = models.EmailField("correo", unique=True)
     name = models.CharField("nombre", max_length=150, blank=True)
     is_active = models.BooleanField("activa", default=True)
-    # Será el rol ``platform.owner`` cuando existan los demás (T4-01).
+    # Propietario de la instancia: lo tiene todo (T4-01). Solo lo da la instalación.
     is_owner = models.BooleanField("propietario", default=False, editable=False)
     created_at = models.DateTimeField("creada", auto_now_add=True)
 
@@ -87,6 +87,35 @@ class ApiKey(OrganizationOwned):
             return "revocada"
         expired = self.expires_at is not None and self.expires_at <= timezone.now()
         return "caducada" if expired else "activa"
+
+
+class Membership(OrganizationOwned):
+    """El rol de una cuenta en una organización (T4-01). Uno por organización."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
+    role = models.CharField(
+        "rol",
+        max_length=16,
+        choices=[("admin", "admin"), ("developer", "developer"), ("viewer", "viewer")],
+    )
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "rol en la organización"
+        verbose_name_plural = "roles en la organización"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["organization", "user"], name="membership_one_per_organization"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(role__in=["admin", "developer", "viewer"]),
+                name="membership_known_role",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.role
 
 
 class AttemptCounter(models.Model):
