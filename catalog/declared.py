@@ -8,6 +8,7 @@ import tomllib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from typing import Any
 from django.db import transaction
 
 from catalog.models import Alias, Provider
+from catalog.prices import FIELDS, Price, nanos, save_price
 from catalog.services import (
     NAME,
     CatalogError,
@@ -30,6 +32,8 @@ from tenancy.models import Organization
 FILE = "kronllm.toml"
 PROVIDER = "proveedor"
 ALIAS = "alias"
+PRICE = "precio"
+PRICE_FIELDS = {"provider", "model", "currency", "source", "since", *FIELDS}
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,7 @@ class Declaration:
     aliases: tuple[Entry, ...]
     # Desde ella se busca una credencial con ruta relativa.
     folder: Path
+    prices: tuple[Price, ...] = ()
 
 
 class Change(StrEnum):
@@ -85,15 +90,63 @@ def read(path: Path) -> Declaration:
             f"línea {error.lineno}, columna {error.colno}: no es TOML válido. Los textos van entre "
             "comillas, y las rutas, con /"
         ) from None
-    if not found or not found.keys() <= {"providers", "aliases"}:
-        raise CatalogError("el archivo lleva apartados [providers.nombre] y [aliases.nombre]")
+    if not found or not found.keys() <= {"providers", "aliases", "prices"}:
+        raise CatalogError(
+            "el archivo lleva apartados [providers.nombre], [aliases.nombre] y [[prices]]"
+        )
     return Declaration(
         _entries(
             found, "providers", PROVIDER, {"kind"}, {"base_url", "credential_file", "boundary"}
         ),
         _aliases(found),
         path.absolute().parent,
+        _prices(found),
     )
+
+
+def _prices(found: Mapping[str, Any]) -> tuple[Price, ...]:
+    """T4-04: ``[[prices]]``, uno por modelo y fecha. Los importes, por millón de tokens."""
+    table = found.get("prices", [])
+    if not isinstance(table, list) or not all(isinstance(row, dict) for row in table):
+        raise CatalogError("cada precio va en su propio apartado [[prices]]")
+    prices = []
+    for number, row in enumerate(table, start=1):
+        where = f"precio número {number}"
+        if not row.keys() <= PRICE_FIELDS:
+            raise CatalogError(f"{where}: solo admite {', '.join(sorted(PRICE_FIELDS))}")
+        if missing := sorted(
+            {"provider", "model", "currency", "input", "output", "source", "since"} - row.keys()
+        ):
+            raise CatalogError(f"{where}: falta {', '.join(missing)}")
+        for name in ("provider", "model", "currency", "source"):
+            if not isinstance(row[name], str):
+                raise CatalogError(f"{where}: {name} es un texto entre comillas")
+        try:
+            amounts = {name: nanos(row[name], name) if name in row else None for name in FIELDS}
+            prices.append(
+                Price(
+                    row["provider"],
+                    row["model"],
+                    row["currency"],
+                    source=row["source"],
+                    since=_since(row["since"]),
+                    **amounts,  # type: ignore[arg-type]
+                )
+            )
+        except CatalogError as error:
+            raise CatalogError(f"{where}: {error}") from None
+    return tuple(prices)
+
+
+def _since(value: object) -> datetime:
+    """Una fecha es desde su comienzo, en UTC; una fecha y hora, con su zona."""
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise CatalogError("since con hora necesita zona, como 2026-12-01T00:00:00Z")
+        return value
+    if isinstance(value, date):
+        return datetime.combine(value, time(), UTC)
+    raise CatalogError("since es una fecha sin comillas, como 2026-12-01")
 
 
 def _aliases(found: Mapping[str, Any]) -> tuple[Entry, ...]:
@@ -173,6 +226,14 @@ def apply(organization: Organization, declaration: Declaration) -> list[Applied]
         for entry in declaration.aliases:
             with _naming(entry):
                 _save_alias(organization, entry)
+        priced = []
+        for number, price in enumerate(declaration.prices, start=1):
+            try:
+                _, created = save_price(organization, price)
+            except CatalogError as error:
+                raise CatalogError(f"precio número {number}: {error}") from None
+            changed = Change.CREATED if created else Change.SAME
+            priced.append(Applied(PRICE, f"{price.provider} {price.model}", changed))
         after = _stored(organization)
     declared = {(PROVIDER, entry.name) for entry in declaration.providers}
     declared |= {(ALIAS, entry.name) for entry in declaration.aliases}
@@ -184,7 +245,7 @@ def apply(organization: Organization, declaration: Declaration) -> list[Applied]
             return Change.CREATED
         return Change.SAME if before[key] == after[key] else Change.UPDATED
 
-    return [Applied(*key, change(key)) for key in after]
+    return [*(Applied(*key, change(key)) for key in after), *priced]
 
 
 def _save_alias(organization: Organization, entry: Entry) -> None:

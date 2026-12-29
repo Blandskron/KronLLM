@@ -49,6 +49,7 @@ model = "llama3.2"
 | `destinations`, `allow_external` | En vez de `provider` y `model`, varios destinos: `destinations = [{ provider = "casa", model = "llama3.2" }, { provider = "nube", model = "llama-3.3-70b", priority = 2 }]`. Va primero el de menor `priority` y, entre iguales, al azar según `weight`. Las capacidades van dentro de cada destino. Si mezcla locales y externos, hace falta `allow_external = true`. [Más](arquitectura.md#alias-y-sus-revisiones) |
 | `per_minute`, `at_once` | Opcionales en un alias o en cada destino: cuántas peticiones por minuto y cuántas a la vez se le envían, como mucho. Si van al límite, se usa el siguiente destino; si no queda, 429 `rate_limited` con `retry-after` |
 | `retry_uncertain` | Opcional en un alias, `true` o `false`. Si un destino falla después de recibir la petición, y pudo cobrarla, con `true` se prueba el siguiente. Sin decirlo, no: podría pagarse dos veces. [Qué se reintenta](arquitectura.md#qué-se-reintenta) |
+| `[[prices]]` | Opcional: el precio de un modelo, para que `kronllm usage` diga lo que cuesta. Cada uno con `provider`, `model`, `currency`, `input` y `output` por millón de tokens entre comillas, `source` y `since`. [Más](arquitectura.md#costos-y-presupuestos) |
 | `context_window`, `max_output_tokens` | Opcionales en un alias, en tokens. Lo que con seguridad no cabe da 400 `context_length_exceeded` sin llegar al proveedor. KronLLM no recorta ni resume |
 
 - **La clave la guarda el usuario en ese archivo.** No se la pidas en la conversación.
