@@ -15,6 +15,7 @@ from access.models import User
 from access.services import NewUser, create_owner
 from audit.services import Actor, acting, record
 from catalog import services as catalog
+from catalog.webhooks import renew_webhooks
 from core import master_key
 from core.master_key import MasterKeyMissing
 from installation.models import Installation
@@ -81,7 +82,7 @@ def rotate_master_key() -> bool:
         current = master_key.load(settings.KRONLLM)
         if alone := len(current.keys) == 1:
             current = master_key.rotate(settings.KRONLLM)
-        renewed = catalog.renew_credentials()
+        renewed = catalog.renew_credentials() + renew_webhooks()
         if alone or renewed:
             record("master_key.rotate", current.current.id, credentials=renewed)
     if settings.KRONLLM.master_key_is_external:
@@ -89,7 +90,7 @@ def rotate_master_key() -> bool:
     # Aparte y después: hasta que la base no confirma, la anterior hace falta.
     with transaction.atomic(durable=True):
         catalog.lock()
-        if catalog.renew_credentials():
+        if catalog.renew_credentials() + renew_webhooks():
             raise InstallationError("queda algo cifrado con la clave anterior: repite la orden")
         _, *old = master_key.load(settings.KRONLLM).keys
         for key in old:

@@ -275,17 +275,50 @@ def _organization() -> Organization:
     return organization(_chosen)
 
 
-def _budgets(action: str, amount: str, currency: str, project: str | None, key: str | None) -> None:
+def _webhook(action: str, url: str) -> None:
+    from catalog.webhooks import remove_webhook, set_webhook, webhook
+
+    organization = _organization()
+    if action == "set":
+        secret = set_webhook(organization, url)
+        # Solo el secreto va a la salida estándar, para guardarlo sin enseñarlo.
+        print(secret.reveal())
+        text = "Firma cada aviso en x-kronllm-signature. No se puede volver a enseñar."
+        print(text, file=sys.stderr)
+    elif action == "remove":
+        remove_webhook(organization)
+        print("Webhook quitado.")
+    elif (found := webhook(organization)) is not None:
+        print(found.url)
+    else:
+        print("Sin webhook: «kronllm webhook set https://…».", file=sys.stderr)
+
+
+def _budgets(
+    action: str,
+    amount: str,
+    currency: str,
+    project: str | None,
+    key: str | None,
+    alerts: list[int] | None = None,
+) -> None:
     from access.keys import find_key
     from catalog.prices import shown
     from tenancy.services import project as find_project
-    from usage.budgets import budgets, describe, remove_budget, set_budget
+    from usage.budgets import DEFAULT_ALERTS, budgets, describe, remove_budget, set_budget
 
     organization = _organization()
     chosen = None if project is None else find_project(organization, project)
     owner = None if key is None else find_key(organization, key)
     if action == "set":
-        row = set_budget(organization, amount, currency, project=chosen, key=owner)
+        row = set_budget(
+            organization,
+            amount,
+            currency,
+            project=chosen,
+            key=owner,
+            alerts=DEFAULT_ALERTS if alerts is None else alerts,
+        )
         print(f"Presupuesto de {describe(row)}: {shown(row.limit)} {row.currency} al mes.")
         return
     if action == "remove":
@@ -295,6 +328,7 @@ def _budgets(action: str, amount: str, currency: str, project: str | None, key: 
     rows = budgets(organization)
     for row in rows:
         amounts = f"gastado {shown(row.spent)}, reservado {shown(row.reserved)}"
+        amounts += ", avisos " + (" ".join(f"{value}%" for value in row.alerts) or "ninguno")
         print(f"{describe(row)}  {shown(row.limit)} {row.currency} al mes  {amounts}")
     if not rows:
         print("Sin presupuestos: «kronllm budgets set 50 USD».", file=sys.stderr)
@@ -589,9 +623,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     fixed.add_argument("amount", metavar="importe", help="como 50 o 12.5")
     fixed.add_argument("currency", metavar="moneda", help="la de los precios, como USD")
+    text = "avisa por el webhook al llegar a este porcentaje; se repite. Sin él, 80 y 100"
+    fixed.add_argument("--alert", type=int, action="append", metavar="PORCENTAJE", help=text)
     plan("list", "Cada presupuesto con lo gastado y lo reservado este mes.")
     dropped = plan("remove", "Quita un presupuesto.")
     dropped.add_argument("currency", metavar="moneda")
+    hooks = order("webhook", "Adónde se avisa al llegar a un umbral de un presupuesto.")
+    steps_ = hooks.add_subparsers(dest="action", metavar="acción", required=True)
+    put = steps_.add_parser("set", help="Pone o cambia la dirección y escribe el secreto nuevo.")
+    put.add_argument("url", metavar="dirección", help="https://…; la red propia, si se autoriza")
+    steps_.add_parser("show", help="Enseña la dirección. El secreto no se vuelve a enseñar.")
+    steps_.add_parser("remove", help="Quita el webhook. Los avisos se siguen anotando.")
     order("prices", "Precios por millón de tokens, con su origen y desde cuándo valen.")
     people = order("members", "Roles de las cuentas en la organización: admin, developer o viewer.")
     tasks = people.add_subparsers(dest="action", metavar="acción", required=True)
@@ -659,7 +701,10 @@ def _run(options: argparse.Namespace) -> int:
                 getattr(options, "currency", ""),
                 getattr(options, "project", None),
                 getattr(options, "key", None),
+                getattr(options, "alert", None),
             )
+        case "webhook":
+            _webhook(options.action, getattr(options, "url", ""))
         case "prices":
             _prices()
         case "orgs":

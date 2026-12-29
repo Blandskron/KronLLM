@@ -522,6 +522,25 @@ since = 2026-12-01           # desde cuándo vale; una fecha es en UTC
 - **El mes** es el natural, en UTC: el primero de cada mes se empieza de cero.
 - **El costo real puede pasar de lo reservado,** por reintentos o por una salida sin límite. Se liquida el real, y la siguiente petición ya no cabe.
 
+**Avisos** ([código](../gateway/notify.py), [pruebas](../tests/test_alerts.py)): al llegar a un porcentaje del límite, un POST al webhook de la organización. Por defecto, al 80 % y al 100 %; con `budgets set … --alert 50 --alert 90`, otros.
+
+| Orden | Hace |
+|---|---|
+| `kronllm webhook set https://…` | Pone o cambia la dirección y escribe solo el secreto nuevo, para guardarlo sin enseñarlo |
+| `kronllm webhook show` | La dirección. El secreto no se vuelve a enseñar |
+| `kronllm webhook remove` | Lo quita. Los avisos se siguen anotando, sin enviar |
+
+```json
+{"id": "alert_12", "type": "budget.threshold", "budget": "proyecto web", "currency": "USD", "limit": "50", "spent": "40.2", "threshold": 80, "month": "2026-12"}
+```
+
+- **Una vez por umbral y mes:** se anota al liquidar, y una restricción única impide repetirlo.
+- **Firmado** en `x-kronllm-signature: t=<segundos>,v1=<HMAC-SHA256 en hex>`, sobre `<segundos>.<cuerpo>`, como Stripe. El receptor rechaza una firma vieja, y deduplica por `x-kronllm-event-id`: si no responde 2xx, se repite a los 1, 2, 4 y 8 minutos, cinco intentos en total.
+- **El secreto se guarda cifrado** con la clave maestra, atado a la dirección, y `rotate-master-key` lo vuelve a cifrar.
+- **La dirección pasa por la misma salida de red** que los proveedores (A-04): sin redirecciones y sin redes privadas que no autorice quien instala.
+- **Con varios procesos,** cada aviso lo aparta uno durante un minuto: no se envía dos veces a la vez.
+- **Por correo, todavía no:** haría falta un servidor SMTP.
+
 ## Dominio
 
 | Entidad | Reglas esenciales |
