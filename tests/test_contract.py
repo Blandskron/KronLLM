@@ -6,6 +6,7 @@ modelo real acepte una firma devuelta solo lo dirá una llamada real (P-04).
 
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
@@ -39,6 +40,9 @@ pydantic = pytest.importorskip("pydantic", reason="sin el grupo contract")
 anthropic_types = pytest.importorskip("anthropic.types.message_create_params")
 openai = pytest.importorskip("openai")
 JAVASCRIPT = Path(__file__).with_name("javascript")
+# Las dependencias de los ejemplos de Java y de Go, con su versión y su hash (T2-11).
+JAVA = Path(__file__).with_name("java")
+GO = Path(__file__).with_name("go")
 openai_types = pytest.importorskip("openai.types.chat.completion_create_params")
 google_types = pytest.importorskip("google.genai.types")
 
@@ -233,6 +237,14 @@ def test_the_openai_sdk_does_not_pay_twice(serve: Any, upstream: Upstream) -> No
             assert len(upstream.requests) == sent
 
 
+def variables(port: int, key: str) -> dict[str, str]:
+    return {
+        "LLM_BASE_URL": f"http://127.0.0.1:{port}/v1",
+        "LLM_API_KEY": key,
+        "LLM_MODEL": "asistente",
+    }
+
+
 def example(language: str) -> str:
     manual = (Path(__file__).parent.parent / "docs/integrar.md").read_text(encoding="utf-8")
     step = manual[manual.index("## 2. Preparar") : manual.index("## 3.")]
@@ -284,6 +296,77 @@ def test_the_javascript_example_of_the_manual_works(
 
     done = subprocess.run(
         ["node", script], capture_output=True, encoding="utf-8", env=environment, check=False
+    )
+
+    assert (done.returncode, done.stdout) == (0, "Hola\n"), done.stderr
+    assert upstream.requests[-1].json()["model"] == "modelo-real"
+
+
+@database
+def test_the_langchain_example_of_the_manual_works(
+    serve: Any, upstream: Upstream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T2-11: el de docs/integrar.md, tal cual, con ``langchain-openai``."""
+    ours = serve()
+    for name, value in variables(ours.port, ours.key).items():
+        monkeypatch.setenv(name, value)
+    upstream.reply(chat("Hola"))
+
+    names: dict[str, Any] = {}
+    exec(example("py"), names)  # noqa: S102 - el manual es nuestro, y se ejecuta para probarlo
+
+    assert names["answer"].content == "Hola"
+    assert upstream.requests[-1].json()["model"] == "modelo-real"
+
+
+@database
+@pytest.mark.skipif(
+    not (JAVA / "target" / "dependency").is_dir(),
+    reason="sin «mvn dependency:copy-dependencies» en tests/java",
+)
+def test_the_java_example_of_the_manual_works(
+    serve: Any, upstream: Upstream, tmp_path: Path
+) -> None:
+    """T2-11: el de docs/integrar.md, tal cual, con el SDK oficial de Java."""
+    ours = serve()
+    upstream.reply(chat("Hola"))
+    source = tmp_path / "Ejemplo.java"
+    source.write_text(example("java"), encoding="utf-8")
+    classpath = os.pathsep.join(
+        str(jar) for jar in sorted((JAVA / "target/dependency").glob("*.jar"))
+    )
+
+    done = subprocess.run(
+        ["java", "-cp", classpath, source],
+        capture_output=True,
+        encoding="utf-8",
+        env={**os.environ, **variables(ours.port, ours.key)},
+        check=False,
+    )
+
+    assert (done.returncode, done.stdout) == (0, "Hola\n"), done.stderr
+    assert upstream.requests[-1].json()["model"] == "modelo-real"
+
+
+@database
+@pytest.mark.skipif(not shutil.which("go"), reason="sin Go")
+def test_the_go_example_of_the_manual_works(serve: Any, upstream: Upstream, tmp_path: Path) -> None:
+    """T2-11: el de docs/integrar.md, tal cual, con el SDK oficial de Go."""
+    ours = serve()
+    upstream.reply(chat("Hola"))
+    for name in ("go.mod", "go.sum"):
+        shutil.copy(GO / name, tmp_path / name)
+    (tmp_path / "main.go").write_text(example("go"), encoding="utf-8")
+    # Solo lo que dice go.sum, y sin cambiar a otra versión de Go.
+    environment = {**os.environ, "GOFLAGS": "-mod=readonly", "GOTOOLCHAIN": "local"}
+
+    done = subprocess.run(
+        ["go", "run", "."],
+        cwd=tmp_path,
+        capture_output=True,
+        encoding="utf-8",
+        env={**environment, **variables(ours.port, ours.key)},
+        check=False,
     )
 
     assert (done.returncode, done.stdout) == (0, "Hola\n"), done.stderr

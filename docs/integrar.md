@@ -176,7 +176,75 @@ const answer = await client.chat.completions.create({
 });
 ```
 
-Los dos ejemplos se ejecutan en la CI contra KronLLM ([prueba](../tests/test_contract.py)).
+Con LangChain, con el paquete `langchain-openai`:
+
+```py
+import os
+from langchain_openai import ChatOpenAI
+
+model = ChatOpenAI(
+    base_url=os.environ["LLM_BASE_URL"],
+    api_key=os.environ["LLM_API_KEY"],
+    model=os.environ["LLM_MODEL"],
+)
+answer = model.invoke("Hola")
+```
+
+En Java, con `com.openai:openai-java`:
+
+```java
+import com.openai.client.OpenAIClient;
+import com.openai.client.okhttp.OpenAIOkHttpClient;
+import com.openai.models.chat.completions.ChatCompletion;
+import com.openai.models.chat.completions.ChatCompletionCreateParams;
+
+public class Ejemplo {
+    public static void main(String[] args) {
+        OpenAIClient client = OpenAIOkHttpClient.builder()
+            .baseUrl(System.getenv("LLM_BASE_URL"))
+            .apiKey(System.getenv("LLM_API_KEY"))
+            .build();
+        ChatCompletion answer = client.chat().completions().create(
+            ChatCompletionCreateParams.builder()
+                .model(System.getenv("LLM_MODEL"))
+                .addUserMessage("Hola")
+                .build());
+        System.out.println(answer.choicesOrThrow().get(0).messageOrThrow().content().orElse(""));
+    }
+}
+```
+
+En Go, con `github.com/openai/openai-go/v3`:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/option"
+)
+
+func main() {
+	client := openai.NewClient(
+		option.WithBaseURL(os.Getenv("LLM_BASE_URL")),
+		option.WithAPIKey(os.Getenv("LLM_API_KEY")),
+	)
+	answer, err := client.Chat.Completions.New(context.Background(), openai.ChatCompletionNewParams{
+		Model:    os.Getenv("LLM_MODEL"),
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("Hola")},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(answer.Choices[0].Message.Content)
+}
+```
+
+Todos estos ejemplos se ejecutan en la CI contra KronLLM, con el SDK oficial de cada lenguaje ([prueba](../tests/test_contract.py)).
 
 ### Dónde se cambia la dirección
 
