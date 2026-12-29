@@ -86,6 +86,25 @@ docker compose up -d --wait
 
 Git ignora `copias` y `claves`.
 
+### Errores de las órdenes
+
+Una orden que falla termina con 1 y escribe en la salida de errores `kronllm: [código] mensaje`. **Decide por el código;** el mensaje dice qué corregir. Si termina con 2, la orden está mal escrita: `--help` dice cómo es.
+
+| Código | Qué falla | Qué hacer |
+|---|---|---|
+| `configuration` | Una variable `KRONLLM_` falta o está mal | Corregir la que nombra el mensaje |
+| `master_key` | La clave maestra falta o no se puede leer | No crear otra: recuperarla de la [copia](#copia). `doctor` lo detalla |
+| `database` | La base no responde o no está al día | Ejecutar `doctor` |
+| `catalog` | `kronllm.toml`, un proveedor, un alias o una credencial | Corregir lo que dice el mensaje y repetir `apply` |
+| `access` | El propietario, su contraseña o una clave de API | Lo que dice el mensaje |
+| `installation` | Instalar, copiar o restaurar | Lo que dice el mensaje |
+| `usage` | Lo que se pide a `kronllm usage` | Lo que dice el mensaje |
+| `invalid` | Un valor que no cumple las reglas, como una contraseña corta | Cambiarlo |
+| `order` | Algo que da quien escribe la orden, como `--password-file` cuando no hay terminal | Lo que dice el mensaje |
+| `not_ready` | `kronllm health`: el servidor no responde o no está listo | Ejecutar `doctor` |
+
+`doctor --json` lleva sus [propios códigos](arquitectura.md#diagnóstico), uno por comprobación. Una prueba comprueba que estas tablas tienen todos los códigos del código ([prueba](../tests/test_docs.py)).
+
 ### Sin Docker
 
 Con [uv](https://docs.astral.sh/uv/) y una carpeta vacía para los datos, fuera del proyecto. Las rutas de `kronllm.toml` van con `/`, también en Windows, y lo que esté en tu equipo se llama por `localhost`. En PowerShell, `$env:KRONLLM_DATA_DIR = "C:/kronllm"`:
@@ -194,6 +213,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `unsupported_parameter`, `invalid_request` | 400 | Corregir el campo que dice `param` |
 | `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido; el mensaje dice qué |
 | `request_too_large`, `unsupported_media_type`, `request_timeout` | 413, 415, 408 | Corregir el envío |
+| `not_found`, `method_not_allowed` | 404, 405 | Corregir la ruta o el método: solo existen las tres de arriba |
 | `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |
 | `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
 | `provider_interrupted`, `provider_failed` | 502 | **Pudo cobrarse.** No lo repitas sin que lo decida una persona |

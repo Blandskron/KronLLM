@@ -181,7 +181,7 @@ def test_a_mistake_leaves_everything_as_it_was(
     code, output, notice = order("apply")
 
     assert (code, output) == (1, "")
-    assert notice == "kronllm: alias «malo»: no hay ningún proveedor con ese nombre\n"
+    assert notice == "kronllm: [catalog] alias «malo»: no hay ningún proveedor con ese nombre\n"
     assert rows(empty) == [[], [], []]
 
 

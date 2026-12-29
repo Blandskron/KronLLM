@@ -264,7 +264,11 @@ def test_a_password_is_asked_twice_and_never_an_argument(
     monkeypatch.setattr("getpass.getpass", lambda _: next(typed))
     assert "no coinciden" in order(*create)[2]
     assert order(*create)[0] == 0
-    assert order(*create) == (1, "", "kronllm: esta instancia ya tiene propietario\n")
+    assert order(*create) == (
+        1,
+        "",
+        "kronllm: [installation] esta instancia ya tiene propietario\n",
+    )
     with pytest.raises(SystemExit):
         order(*create, "--password", PASSWORD)
 
