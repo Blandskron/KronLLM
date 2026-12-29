@@ -236,6 +236,26 @@ def _revoke_key(identifier: str) -> None:
     print(f"Clave revocada: {row} ({row.name}).")
 
 
+def _members(action: str, email: str, role: str) -> None:
+    from access.members import TERMINAL, grant, members, revoke
+    from tenancy.services import default_organization
+
+    organization = default_organization()
+    match action:
+        case "list":
+            rows = members(TERMINAL, organization)
+            for found, given in rows:
+                print(f"{found}  {given}")
+            if not rows:
+                print("Nadie tiene rol todavía: «kronllm members grant».", file=sys.stderr)
+        case "grant":
+            grant(TERMINAL, organization, email, role)
+            print(f"{email} es {role} en {organization.slug}.")
+        case "revoke":
+            revoke(TERMINAL, organization, email)
+            print(f"{email} ya no tiene rol en {organization.slug}.")
+
+
 def _revisions(name: str) -> None:
     from catalog.services import revisions
     from tenancy.services import default_organization
@@ -454,6 +474,18 @@ def _parser() -> argparse.ArgumentParser:
     use = step("use", "Vuelve a una revisión anterior, o a otra: las aplicaciones no se enteran.")
     use.add_argument("name", metavar="alias")
     use.add_argument("revision", type=int, metavar="revisión")
+    people = order("members", "Roles de las cuentas en la organización: admin, developer o viewer.")
+    tasks = people.add_subparsers(dest="action", metavar="acción", required=True)
+
+    def task(name: str, text: str) -> argparse.ArgumentParser:
+        return tasks.add_parser(name, help=text, description=text, allow_abbrev=False)
+
+    task("list", "Enseña cada cuenta con su rol.")
+    given = task("grant", "Da o cambia el rol de una cuenta que ya existe.")
+    given.add_argument("email", metavar="correo")
+    given.add_argument("role", metavar="rol", choices=("admin", "developer", "viewer"))
+    taken = task("revoke", "Quita su rol a una cuenta: deja de ver la organización.")
+    taken.add_argument("email", metavar="correo")
     return parser
 
 
@@ -500,6 +532,8 @@ def _run(options: argparse.Namespace) -> int:
                     _list_keys()
                 case "revoke":
                     _revoke_key(options.identifier)
+        case "members":
+            _members(options.action, getattr(options, "email", ""), getattr(options, "role", ""))
         case "alias":
             match options.action:
                 case "revisions":

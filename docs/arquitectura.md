@@ -207,6 +207,29 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 - **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
 - **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.
 
+### Roles y permisos
+
+Todo el plano de control pregunta a una sola decisión, `allowed(quién, permiso, organización)` ([tabla](../access/permissions.py), [con la base](../access/members.py), [pruebas](../tests/test_permissions.py)). Deniega por defecto: un permiso o un rol que no reconoce no da nada, y una cuenta desactivada no tiene nada.
+
+| Rol | Puede |
+|---|---|
+| `admin` | Todo en su organización: roles, proveedores y credenciales, alias, claves, consumo y auditoría |
+| `developer` | Ver, alias, claves y consumo |
+| `viewer` | Ver y consumo |
+
+| Orden | Hace |
+|---|---|
+| `kronllm members list` | Cada cuenta con su rol en la organización |
+| `kronllm members grant correo rol` | Da o cambia el rol de una cuenta que ya existe |
+| `kronllm members revoke correo` | Le quita el rol: deja de ver la organización |
+
+- **Un rol por organización,** y solo vale en ella: un `admin` de una es nadie en otra.
+- **Nadie concede lo que no tiene,** ni cambia ni quita el rol de quien tiene algo que él no tiene (A-12). Hace falta el permiso de roles.
+- **El propietario de la instancia no es un rol:** lo da solo la instalación y lo tiene todo, en todas. Ningún rol de organización llega a la instancia, y nada de fuera lo concede.
+- **La terminal puede todo,** como hasta ahora: quien ejecuta órdenes en el servidor ya controla la instancia.
+- **Cada cambio se audita** con quién lo hizo (`terminal` o su cuenta) y sin correos.
+- **Hoy solo las cuentas locales tienen rol,** y la única que se crea es la del propietario. Las del equipo llegan con OpenID Connect (T4-03), y la consola y la API de administración (T4-08) preguntarán aquí.
+
 ## Una petición
 
 ```mermaid
@@ -746,6 +769,15 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 - **TOML** porque lo lee la biblioteca estándar de Python; YAML añadiría una dependencia.
 - **Coste:** hay dos formas de cambiar lo mismo. Usan los mismos servicios, y la consola enseñará qué viene del archivo.
 - **Decidido** el 2026-12-26. Antes, la 0.1 exigía la consola.
+
+### ADR-25
+
+**Tres roles fijos por organización, y un propietario de la instancia aparte.**
+
+- **Porque** una tabla corta se revisa de un vistazo y se prueba entera: cada combinación de quién concede, qué rol y qué rol había ([pruebas](../tests/test_permissions.py)).
+- **El propietario no es un rol** para que ningún camino de organización, ni un proveedor de identidad, pueda llegar a él (A-12).
+- **Descartado:** roles a medida y permisos por proyecto. Se reabre con T4-02 si un proyecto necesita los suyos.
+- **Decidido** el 2026-12-29 por el agente, a falta de que Bastian lo revise: cambiarlo antes de que haya consola cuesta poco.
 
 ### Hechos de los proveedores
 

@@ -82,14 +82,13 @@ Sin tareas pendientes: lo hecho está en el [CHANGELOG](CHANGELOG.md), a la espe
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T4-01 | Roles y permisos | — | Una sola decisión, que deniega por defecto; nadie concede lo que no tiene | L |
-| T4-02 | Varias organizaciones y proyectos | T4-01 | La prueba de cruce recorre todas las rutas y listados | M |
-| T4-03 | Entrar con OpenID Connect | T4-01 | KronIAM y otro proveedor; el propietario local sigue entrando | M |
+| T4-02 | Varias organizaciones y proyectos | — | La prueba de cruce recorre todas las rutas y listados | M |
+| T4-03 | Entrar con OpenID Connect | — | KronIAM y otro proveedor; el propietario local sigue entrando | M |
 | T4-04 | Precios con versión | — | Origen y vigencia; lo desconocido no es cero | M |
 | T4-05 | Presupuestos | T4-04 | Reserva previa por organización, proyecto y clave; exactos en los dos motores | L |
 | T4-06 | Avisos de consumo | T4-05 | Correo o webhook firmado, una vez por umbral | S |
 | T4-07 | Mínimos de la organización | T4-02 | Modelos, frontera y topes que un proyecto solo puede endurecer | M |
-| T4-08 | API de administración y auditoría | T4-01 | Lo mismo que la consola; historial con filtros y exportación | M |
+| T4-08 | API de administración y auditoría | — | Lo mismo que la consola; historial con filtros y exportación | M |
 | T4-09 | Panel de consumo y zona de pruebas | T4-04 | Por proyecto, modelo y proveedor; CSV; comparar dos modelos | M |
 
 ## E5. Producción
