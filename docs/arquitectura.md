@@ -87,6 +87,7 @@ Un archivo, por defecto `master.key` en la carpeta de datos ([código](../core/m
 - **Una copia de una versión anterior** se pone al día al restaurarla.
 - **No pisa:** ni una base que ya exista ni otra clave maestra. Hacer la copia no es un cambio y no deja hecho en la auditoría; restaurarla, sí.
 - **Solo SQLite.** Con PostgreSQL, la copia la hacen `pg_dump` y `pg_restore`, y la clave maestra se guarda igual, aparte.
+- **Con el Compose,** la copia se hace dentro del volumen y se saca con `docker compose cp`; se restaura con `docker compose run` en un volumen vacío. Las órdenes, en el [manual](integrar.md#copia).
 
 ### Salida de red
 
@@ -480,6 +481,15 @@ Cada petición de chat o embeddings que llega a un alias deja una fila: alias, c
 ## Imagen y despliegue
 
 Un contenedor y un volumen, en `127.0.0.1:8070`. Con más de un proceso que escriba, PostgreSQL. Fuera del propio equipo, un proxy con TLS.
+
+[`compose.yaml`](../compose.yaml) es eso ([pruebas](../tests/test_compose.py)):
+
+- **Arranca con `serve --migrate`:** prepara la base y la clave maestra en un volumen vacío, y las pone al día con cada versión. Desde un volumen vacío y con la imagen construida, está listo en unos segundos; la CI lo mide en cada cambio y lo apunta en su resumen.
+- **La sonda es `kronllm health`,** que pregunta a `/health/ready` en el propio contenedor. Solo a `127.0.0.1`: va por la [salida de red](#salida-de-red) como todo, y nadie elige adónde.
+- **El volumen `datos`** se monta en `/data`, que en la imagen es de `kronllm` y solo suyo; un volumen nuevo hereda eso. `kronllm/`, con `kronllm.toml` y las credenciales, se monta en `/config` y solo se lee.
+- **Como la imagen,** sin escritura fuera del volumen, sin capacidades y sin privilegios nuevos.
+- **`host.docker.internal:11434`,** el Ollama del propio equipo, es lo único autorizado en la red propia si no se dice otra cosa.
+- **Comprobado** en Linux, `amd64` y `arm64`, en la CI. En Windows y macOS, todavía no.
 
 La imagen sigue la de KronIAM: multietapa, bases fijadas por digest, usuario sin privilegios, `--read-only`, `amd64` y `arm64` probadas por separado, SBOM y procedencia firmada. Un proxy delante **no debe acumular** la respuesta, o romperá el streaming.
 

@@ -251,17 +251,22 @@ def _request(row: RequestRecord) -> dict[str, object]:
     }
 
 
-def _serve(host: str, port: int) -> None:
+def _serve(host: str, port: int, *, migrate: bool) -> None:
     import uvicorn
     from django.conf import settings
+    from django.core.management import call_command
     from django.db import connections
 
     from config.server import listen
     from core import logs, master_key
     from gateway.app import create_app
     from installation.health import failing
-    from installation.services import is_migrated
+    from installation.services import is_migrated, prepare
 
+    if migrate:
+        # Como «kronllm migrate», sin escribir en la salida estándar: es la del registro.
+        call_command("migrate", interactive=False, verbosity=0)
+        prepare()
     # Todo lo que falle, mejor antes de abrir el puerto que en la primera petición.
     if not is_migrated():
         raise Mistake("la base de datos no está al día: ejecuta «kronllm migrate»")
@@ -276,6 +281,16 @@ def _serve(host: str, port: int) -> None:
         server.run()
     if not server.started:
         raise Mistake("el servidor no pudo arrancar")
+
+
+def _health(port: int) -> int:
+    from core.net import probe
+
+    if (status := probe(port)) == 200:
+        print("KronLLM está listo.")
+        return 0
+    state = "no responde" if status is None else f"no está listo (HTTP {status})"
+    return _fail(f"{state} en el puerto {port}; «kronllm doctor» dice por qué")
 
 
 def _port(text: str) -> int:
@@ -338,6 +353,10 @@ def _parser() -> argparse.ArgumentParser:
     # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
     serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
     serve.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
+    text = "antes, prepara o actualiza la base, como «kronllm migrate»"
+    serve.add_argument("--migrate", action="store_true", help=text)
+    health = order("health", "Dice si «serve», en este mismo equipo, está listo. Para la sonda.")
+    health.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
     keys = order("keys", "Claves de API: con ellas entran las aplicaciones.")
     actions = keys.add_subparsers(dest="action", metavar="acción", required=True)
 
@@ -379,7 +398,9 @@ def _run(options: argparse.Namespace) -> int:
         case "usage":
             _usage(options.days, options.by, each=options.each, as_json=options.json)
         case "serve":
-            _serve(options.host, options.port)
+            _serve(options.host, options.port, migrate=options.migrate)
+        case "health":
+            return _health(options.port)
         case "keys":
             match options.action:
                 case "create":

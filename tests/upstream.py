@@ -240,8 +240,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def running(tls: ssl.SSLContext | None = None) -> Iterator[Upstream]:
-    with _Server(("127.0.0.1", 0), _Handler) as server:
+def running(tls: ssl.SSLContext | None = None, port: int = 0) -> Iterator[Upstream]:
+    """En un puerto libre, salvo que se diga cuál."""
+    with _Server(("127.0.0.1", port), _Handler) as server:
         if tls:
             server.socket = tls.wrap_socket(server.socket, server_side=True)
         scheme = "https" if tls else "http"

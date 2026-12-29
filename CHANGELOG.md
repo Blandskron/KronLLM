@@ -4,6 +4,9 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- `compose.yaml`: un servicio y un volumen, en `127.0.0.1:8070`. `docker compose up -d --wait` lo deja listo desde un volumen vacío, con Ollama del propio equipo autorizado. Comprobado en Linux; en Windows y macOS, todavía no.
+- `kronllm serve --migrate` prepara la base antes de atender, y `kronllm health` dice si el servidor de ese mismo equipo está listo.
+- La imagen trae la carpeta de datos, `/data`, solo para su usuario.
 - [Manual de integración](docs/integrar.md) para agentes y personas. Explica cómo ponerlo en marcha desde el repositorio y conectarle un proyecto.
 - `kronllm serve`: `/v1/models`, chat y embeddings como la API de OpenAI, con streaming, límites de tamaño y de tiempo, y errores con código propio. La imagen publicada todavía no lo trae.
 - Configuración por entorno, clave maestra y cifrado de lo guardado.

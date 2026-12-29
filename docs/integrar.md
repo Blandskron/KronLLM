@@ -2,7 +2,7 @@
 
 Manual para el agente, o la persona, que conecta **otro** proyecto a KronLLM. Para cambiar KronLLM, lee [AGENTS.md](../AGENTS.md).
 
-> **Hoy funciona desde el repositorio, no desde la imagen publicada.** La `0.0.0`, que también es `latest`, solo responde a `--version` y `--help`. Con el código clonado puedes [ponerlo en marcha](#1-poner-en-marcha-kronllm) para desarrollar. Se ha probado con proveedores **simulados**, todavía con ninguno real: díselo al usuario, y no lo uses en producción antes de la [0.1](../ROADMAP.md#e1-un-agente-lo-integra).
+> **Hoy funciona desde el repositorio, no desde la imagen publicada.** La `0.0.0`, que también es `latest`, solo responde a `--version` y `--help`. Con el código clonado puedes [ponerlo en marcha](#1-poner-en-marcha-kronllm) con Docker Compose, para desarrollar. Se ha probado con proveedores **simulados**, todavía con ninguno real: díselo al usuario, y no lo uses en producción antes de la [0.1](../ROADMAP.md#e1-un-agente-lo-integra).
 
 ## 0. Comprobar qué hay
 
@@ -17,18 +17,18 @@ docker run --rm blandskron/kronllm:latest --version
 
 ## 1. Poner en marcha KronLLM
 
-Hacen falta [uv](https://docs.astral.sh/uv/), el repositorio clonado y una carpeta vacía para los datos, fuera del proyecto. Ejecuta todo desde la carpeta de KronLLM.
+Hacen falta el repositorio clonado y Docker con Compose. Ejecuta todo desde la carpeta de KronLLM. Sin Docker, mira [más abajo](#sin-docker).
 
-**Escribe `kronllm.toml`** con los proveedores y los alias. Un alias es el nombre que usará la aplicación como modelo:
+**Escribe `kronllm/kronllm.toml`,** en una carpeta `kronllm` dentro del repositorio, que Git ignora. Dice los proveedores y los alias; un alias es el nombre que usará la aplicación como modelo:
 
 ```toml
 [providers.nube]
 kind = "groq"
-credential_file = "C:/secretos/groq"   # el archivo que contiene la clave, nunca la clave
+credential_file = "groq"   # el archivo kronllm/groq contiene la clave; este, nunca
 
 [providers.casa]
 kind = "ollama"
-base_url = "http://localhost:11434/v1"
+base_url = "http://host.docker.internal:11434/v1"
 
 [aliases.asistente]
 provider = "casa"
@@ -38,36 +38,65 @@ model = "llama3.2"
 | Campo | Qué es |
 |---|---|
 | `kind` | `openai`, `groq`, `ollama` u `openai-compatible` |
-| `base_url` | Obligatoria en los dos últimos. Suele acabar en `/v1` |
+| `base_url` | Obligatoria en los dos últimos. Suele acabar en `/v1`. Dentro del contenedor, `localhost` es el propio contenedor: tu equipo es `host.docker.internal` |
 | `credential_file` | Obligatorio en los dos primeros. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
 | `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
 
-- **La clave la guarda el usuario en ese archivo,** fuera del repositorio. No se la pidas en la conversación.
-- Las rutas van con `/`, también en Windows. Un nombre con punto va entre comillas: `[aliases."gpt-4.1"]`.
-- Lo que esté en tu equipo o en tu red, como Ollama, se autoriza con `KRONLLM_PRIVATE_PROVIDERS`.
-
-**Define el entorno.** En PowerShell, `$env:KRONLLM_DATA_DIR = "C:/kronllm"`:
-
-```bash
-export KRONLLM_DATA_DIR=/ruta/absoluta/a/la/carpeta
-export KRONLLM_PRIVATE_PROVIDERS=localhost:11434
-```
+- **La clave la guarda el usuario en ese archivo.** No se la pidas en la conversación.
+- Un nombre con punto va entre comillas: `[aliases."gpt-4.1"]`.
 
 **Ejecuta,** en este orden:
 
 ```bash
+docker compose up -d --wait                                  # la primera vez construye la imagen
+docker compose exec -T kronllm kronllm apply                 # lee kronllm/kronllm.toml
+docker compose exec -T kronllm kronllm keys create app > ruta/clave   # escribe la clave, y solo la clave
+docker compose exec -T kronllm kronllm doctor --json         # qué falla y cómo arreglarlo
+```
+
+Atiende en `http://localhost:8070/v1`, solo desde este equipo. Un contenedor y un volumen, `datos`, con la base y la clave maestra; prepararlos y ponerlos al día lo hace el propio arranque.
+
+- **Si algo falla, ejecuta `doctor`** y haz lo que diga `fix`. `"ok": true` significa que una aplicación con clave puede recibir respuesta. [Todos los códigos](arquitectura.md#diagnóstico).
+- **Para cambiar algo,** edita el archivo y repite `apply`. No hay que reiniciar. Repetirlo sin cambios no hace nada.
+- **Quitar algo del archivo no lo borra:** `apply` avisa de lo que sigue registrado.
+- La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii ruta/clave`.
+- **Ollama en tu equipo** ya está autorizado, en `host.docker.internal:11434`. En Linux, Ollama solo escucha en el propio equipo y el contenedor no llega: arráncalo con `OLLAMA_HOST=0.0.0.0` y cierra el puerto 11434 a la red. Otros servidores de tu red se autorizan así, y entonces Ollama solo si lo repites: `KRONLLM_PRIVATE_PROVIDERS=host.docker.internal:11434,10.0.0.5:8000 docker compose up -d --wait`.
+- **En Linux, el contenedor lee `kronllm/` como el usuario 10001,** que no es el tuyo: `setfacl -R -m u:10001:rX kronllm`. Sin `setfacl`, `chmod -R a+rX kronllm`, que deja leer las claves a cualquiera de tu equipo. En Windows y macOS no hace falta.
+
+### Copia
+
+**La copia no lleva la clave maestra.** Guárdala aparte, una vez y después de cada `rotate-master-key`: sin ella la copia no se recupera. [Por qué](arquitectura.md#copia-y-restauración).
+
+```bash
+docker compose exec -T kronllm kronllm backup /data/copia.sqlite3   # con KronLLM en marcha
+docker compose cp kronllm:/data/copia.sqlite3 ruta/copia.sqlite3
+docker compose cp kronllm:/data/master.key otra/ruta/master.key
+```
+
+**Para restaurar,** con las dos en una carpeta `copias`, en un volumen sin datos y antes de arrancar. `docker compose down --volumes` borra el actual, con todo lo que tenga:
+
+```bash
+docker compose run --rm --no-deps --volume ./copias:/copias:ro kronllm restore /copias/copia.sqlite3 --key /copias/master.key
+docker compose up -d --wait
+```
+
+En Linux, `copias` también debe poder leerla el usuario 10001.
+
+### Sin Docker
+
+Con [uv](https://docs.astral.sh/uv/) y una carpeta vacía para los datos, fuera del proyecto. Las rutas de `kronllm.toml` van con `/`, también en Windows, y lo que esté en tu equipo se llama por `localhost`. En PowerShell, `$env:KRONLLM_DATA_DIR = "C:/kronllm"`:
+
+```bash
+export KRONLLM_DATA_DIR=/ruta/absoluta/a/la/carpeta
+export KRONLLM_PRIVATE_PROVIDERS=localhost:11434
 uv run kronllm migrate                          # prepara la base de datos y la clave maestra
 uv run kronllm apply --file ruta/kronllm.toml   # sin --file, el de la carpeta actual
-uv run kronllm keys create app > ruta/clave     # escribe la clave, y solo la clave
-uv run kronllm doctor --json                    # qué falla y cómo arreglarlo
+uv run kronllm keys create app > ruta/clave
+uv run kronllm doctor --json
 uv run kronllm serve                            # atiende en http://127.0.0.1:8070/v1
 ```
 
-- **Si algo falla, ejecuta `doctor`** y haz lo que diga `fix`. `"ok": true` significa que una aplicación con clave puede recibir respuesta en cuanto `serve` esté en marcha. [Todos los códigos](arquitectura.md#diagnóstico).
-- **Para cambiar algo,** edita el archivo y repite `apply`. No hay que reiniciar. Repetirlo sin cambios no hace nada.
-- **Quitar algo del archivo no lo borra:** `apply` avisa de lo que sigue registrado.
-- **Copia:** `uv run kronllm backup ruta/copia.sqlite3`. Guarda aparte `master.key`, de la carpeta de datos: sin ella la copia no se recupera. [Cómo restaurarla](arquitectura.md#copia-y-restauración).
-- La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii ruta/clave`.
+La copia, con `uv run kronllm backup ruta/copia.sqlite3`; `master.key` está en la carpeta de datos.
 
 ## 2. Preparar el proyecto
 
