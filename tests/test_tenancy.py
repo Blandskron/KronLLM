@@ -28,7 +28,7 @@ pytestmark = pytest.mark.django_db
 # Tablas que no son de ningún cliente. Añadir una exige decir aquí por qué.
 PLATFORM: set[type[models.Model]] = {
     Organization,
-    User,  # una persona puede estar en varias; su lugar en cada una será un rol (T4-01)
+    User,  # una persona puede estar en varias; su lugar en cada una es un rol (Membership)
     Session,  # es de una persona
     AttemptCounter,  # cuenta antes de saber quién es
     Installation,  # de la instancia
