@@ -224,3 +224,6 @@ __marimo__/
 
 # La carpeta que compose.yaml monta en /config: lleva credenciales.
 /kronllm/
+# Las del manual: docs/integrar.md#copia.
+/copias/
+/claves/

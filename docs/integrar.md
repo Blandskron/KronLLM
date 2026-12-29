@@ -19,6 +19,8 @@ docker run --rm blandskron/kronllm:latest --version
 
 Hacen falta el repositorio clonado y Docker con Compose. Ejecuta todo desde la carpeta de KronLLM. Sin Docker, mira [más abajo](#sin-docker).
 
+Cada orden de este paso, salvo las de [Sin Docker](#sin-docker), se ejecuta tal cual en la CI contra la imagen ([prueba](../tests/test_manual.py)), con este mismo `kronllm.toml` y sin llegar a ningún proveedor.
+
 **Escribe `kronllm/kronllm.toml`,** en una carpeta `kronllm` dentro del repositorio, que Git ignora. Dice los proveedores y los alias; un alias es el nombre que usará la aplicación como modelo:
 
 ```toml
@@ -50,7 +52,7 @@ model = "llama3.2"
 ```bash
 docker compose up -d --wait                                  # la primera vez construye la imagen
 docker compose exec -T kronllm kronllm apply                 # lee kronllm/kronllm.toml
-docker compose exec -T kronllm kronllm keys create app > ruta/clave   # escribe la clave, y solo la clave
+docker compose exec -T kronllm kronllm keys create app > kronllm/clave   # solo la clave
 docker compose exec -T kronllm kronllm doctor --json         # qué falla y cómo arreglarlo
 ```
 
@@ -59,28 +61,30 @@ Atiende en `http://localhost:8070/v1`, solo desde este equipo. Un contenedor y u
 - **Si algo falla, ejecuta `doctor`** y haz lo que diga `fix`. `"ok": true` significa que una aplicación con clave puede recibir respuesta. [Todos los códigos](arquitectura.md#diagnóstico).
 - **Para cambiar algo,** edita el archivo y repite `apply`. No hay que reiniciar. Repetirlo sin cambios no hace nada.
 - **Quitar algo del archivo no lo borra:** `apply` avisa de lo que sigue registrado.
-- La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii ruta/clave`.
+- La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii kronllm/clave`.
 - **Ollama en tu equipo** ya está autorizado, en `host.docker.internal:11434`. En Linux, Ollama solo escucha en el propio equipo y el contenedor no llega: arráncalo con `OLLAMA_HOST=0.0.0.0` y cierra el puerto 11434 a la red. Otros servidores de tu red se autorizan así, y entonces Ollama solo si lo repites: `KRONLLM_PRIVATE_PROVIDERS=host.docker.internal:11434,10.0.0.5:8000 docker compose up -d --wait`.
-- **En Linux, el contenedor lee `kronllm/` como el usuario 10001,** que no es el tuyo: `setfacl -R -m u:10001:rX kronllm`. Sin `setfacl`, `chmod -R a+rX kronllm`, que deja leer las claves a cualquiera de tu equipo. En Windows y macOS no hace falta.
+- **En Linux, el contenedor lee `kronllm/` como el usuario 10001,** que no es el tuyo. Antes de `apply`: `setfacl -R -m u:10001:rX kronllm`. Sin `setfacl`, `chmod -R a+rX kronllm`, que deja leer las claves a cualquiera de tu equipo. En Windows y macOS no hace falta.
 
 ### Copia
 
 **La copia no lleva la clave maestra.** Guárdala aparte, una vez y después de cada `rotate-master-key`: sin ella la copia no se recupera. [Por qué](arquitectura.md#copia-y-restauración).
 
 ```bash
+mkdir copias claves
 docker compose exec -T kronllm kronllm backup /data/copia.sqlite3   # con KronLLM en marcha
-docker compose cp kronllm:/data/copia.sqlite3 ruta/copia.sqlite3
-docker compose cp kronllm:/data/master.key otra/ruta/master.key
+docker compose cp kronllm:/data/copia.sqlite3 copias/copia.sqlite3
+docker compose cp kronllm:/data/master.key claves/master.key       # lleva esta a otro sitio
 ```
 
-**Para restaurar,** con las dos en una carpeta `copias`, en un volumen sin datos y antes de arrancar. `docker compose down --volumes` borra el actual, con todo lo que tenga:
+**Para restaurar,** en un volumen sin datos y antes de arrancar. En Linux, antes: `setfacl -R -m u:10001:rX copias claves`.
 
 ```bash
-docker compose run --rm --no-deps --volume ./copias:/copias:ro kronllm restore /copias/copia.sqlite3 --key /copias/master.key
+docker compose down --volumes   # borra el volumen actual, con todo lo que tenga
+docker compose run --rm --no-deps --volume ./copias:/copias:ro --volume ./claves:/claves:ro kronllm restore /copias/copia.sqlite3 --key /claves/master.key
 docker compose up -d --wait
 ```
 
-En Linux, `copias` también debe poder leerla el usuario 10001.
+Git ignora `copias` y `claves`.
 
 ### Sin Docker
 
@@ -139,7 +143,7 @@ answer = client.chat.completions.create(
 
 ### Dónde se cambia la dirección
 
-Comprobado en el repositorio de cada uno el 2026-12-26. Sin probar todavía contra KronLLM.
+Comprobado en el repositorio de cada uno el 2026-12-26. Contra KronLLM solo se prueba el de Python, con el ejemplo de arriba ([prueba](../tests/test_contract.py)).
 
 | SDK | En el código | Por entorno |
 |---|---|---|
