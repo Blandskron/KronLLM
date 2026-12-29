@@ -1,7 +1,7 @@
-"""Qué distingue a cada proveedor compatible con OpenAI. Añadir uno no toca nada más.
+"""Qué distingue a cada proveedor. Añadir uno no toca nada más.
 
 Consultado el 2026-12-26. Todos listan sus modelos en ``GET …/models`` y se autentican con
-``Authorization: Bearer``:
+``Authorization: Bearer``. Anthropic, con su propio adaptador, en ``providers.anthropic``:
 
 - OpenAI: el esquema de https://github.com/openai/openai-openapi
 - Groq: https://console.groq.com/docs/api-reference y https://github.com/groq/groq-python
@@ -9,11 +9,12 @@ Consultado el 2026-12-26. Todos listan sus modelos en ``GET …/models`` y se au
 """
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from core.net import Request
 from core.secret import Secret
 from protocol.reading import Malformed, as_list, as_object, as_text, loads
+from providers import anthropic
 from providers.adapter import Adapter
 from providers.chat_completions import Dialect
 from providers.compatible import Compatible, headers
@@ -27,6 +28,9 @@ class Profile:
     needs_credential: bool = False
     # La etiqueta que añade a un modelo que se pide sin ella.
     default_tag: str | None = None
+    # Para listar sus modelos: lo que pide además de la credencial, y de cuántos en cuántos.
+    models_headers: Mapping[str, str] = field(default_factory=dict)
+    models_query: str = ""
 
 
 # Su SDK no conoce ``dimensions``: https://github.com/groq/groq-python (2026-12-27). Un esquema no
@@ -61,12 +65,20 @@ PROFILES: Mapping[str, Profile] = {
     # https://github.com/ollama/ollama/blob/main/docs/api.md#model-names (2026-12-27).
     "ollama": Profile(Compatible(OLLAMA), default_tag="latest"),
     "openai-compatible": Profile(Compatible(OTHER)),
+    "anthropic": Profile(
+        anthropic.Messages(),
+        "https://api.anthropic.com/v1",
+        needs_credential=True,
+        models_headers=anthropic.HEADERS,
+        models_query="?limit=1000",
+    ),
 }
 
 
-def list_models(base_url: str, credential: Secret[str] | None) -> Request:
+def list_models(profile: Profile, base_url: str, credential: Secret[str] | None) -> Request:
     """No genera nada, así que no se cobra."""
-    return Request("GET", f"{base_url}/models", headers(credential))
+    sent = {**headers(credential), **profile.models_headers}
+    return Request("GET", f"{base_url}/models{profile.models_query}", sent)
 
 
 def read_models(body: bytes) -> frozenset[str] | None:

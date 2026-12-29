@@ -135,7 +135,7 @@ No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en
 
 | Tipo | Dirección | Credencial |
 |---|---|---|
-| `openai`, `groq` | La conocida, salvo que se dé otra | Obligatoria |
+| `openai`, `groq`, `anthropic` | La conocida, salvo que se dé otra | Obligatoria |
 | `ollama`, `openai-compatible` | Hay que darla; suele acabar en `/v1` | Opcional |
 
 - **La credencial entra por un archivo,** en UTF-8 y sin nada más dentro. Se cifra, se puede sustituir y ninguna orden la enseña.
@@ -313,7 +313,7 @@ Al recibir, se declaran como `context` las citas de Gemini y las herramientas qu
 
 Un adaptador traduce en los dos sentidos, clasifica errores y declara qué sabe hacer. No conoce organizaciones, claves de API, presupuestos ni la base de datos.
 
-El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien envía es [el núcleo](../gateway/attempt.py). Así la protección de red, los tiempos y los registros no dependen de cada adaptador. Hay uno, para lo compatible con OpenAI.
+El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien envía es [el núcleo](../gateway/attempt.py). Así la protección de red, los tiempos y los registros no dependen de cada adaptador. Hay dos: uno para lo compatible con OpenAI y otro para Anthropic, con su API Messages ([código](../providers/anthropic.py), [pruebas](../tests/test_anthropic.py)).
 
 - **Un intento es una petición.** Aquí no se repite nada; el fallo dice de qué clase es y con eso se decidirá si se [reintenta](#qué-se-reintenta).
 - **Lo que rompe el contrato se rechaza antes de enviar,** sin gastar.
@@ -322,7 +322,16 @@ El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien env�
 - **Salir de un stream corta la conexión** con el proveedor.
 - **Los embeddings** se piden en base64, que ocupa menos, salvo a un compatible desconocido. Se lee cualquiera de las dos formas.
 
-Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos y usan un **servidor simulado**. Con una credencial válida no se ha probado ninguno, ni con un Ollama real (P-04).
+Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos compatibles, y las de Anthropic van aparte; todas usan un **servidor simulado**, y las de Anthropic, sus ejemplos publicados. Con una credencial válida no se ha probado ninguno, ni con un Ollama real (P-04).
+
+**Anthropic** ([hechos](#hechos-de-los-proveedores)):
+
+- **Versión `2026-10-21`,** en `anthropic-version`, y la clave en `Authorization: Bearer`.
+- **`max_tokens` es obligatorio:** si la aplicación no lo pide, 4096, hasta que el catálogo sepa el de cada modelo (T2-09).
+- **`temperature`, `top_p` y `seed` no se envían,** porque esa versión los rechaza; la respuesta lo dice en `x-kronllm-dropped-params`.
+- **El razonamiento vuelve con su firma,** y la caché se cuenta: leída y escrita, sumadas a la entrada como en los otros protocolos.
+- **No tiene embeddings:** pedirlos a uno de sus alias es un 400 `unsupported_capability`, sin enviar nada.
+- **Un tope de gasto** (`error.details.error_code`) es `provider_quota`, aunque llegue como 429.
 
 Tres formas de añadir un proveedor, de menos a más trabajo:
 
@@ -696,7 +705,8 @@ Leídos en su documentación el 2026-12-23, salvo que se diga otra fecha. Compru
 | Hecho | Consecuencia | Fuente |
 |---|---|---|
 | Anthropic declara que su capa compatible con OpenAI es para probar, no para producción. Ignora `reasoning_effort`, `seed` y `strict` | Adaptador nativo | [compatibilidad](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk) |
-| Su API `2026-10-21` retira `temperature`, `top_p` y `top_k`: enviarlos es un 400 | El adaptador declara la pérdida | [versiones](https://platform.claude.com/docs/en/api/versioning) |
+| Su API `2026-10-21` retira `temperature`, `top_p` y `top_k`: enviarlos es un 400 (comprobado otra vez el 2026-12-29) | El adaptador declara la pérdida | [versiones](https://platform.claude.com/docs/en/api/versioning), [cambios](https://platform.claude.com/docs/en/api/migration-2026-10-21) |
+| La clave va en `Authorization: Bearer`; `x-api-key` queda como alternativa antigua. `anthropic-version` es obligatoria. `GET /v1/models` da 20 por página salvo `limit`, hasta 1000 (2026-12-29) | Cabeceras del adaptador; la prueba de conexión pide 1000 | [API](https://platform.claude.com/docs/en/api/overview), [modelos](https://platform.claude.com/docs/en/api/models/list) |
 | Con herramientas, el razonamiento debe volver exactamente como llegó | Bloques opacos en el canónico | [errores](https://platform.claude.com/docs/en/api/errors) |
 | Ese razonamiento está ligado a la cuenta y a lo que lo precede | Una conversación conserva su destino; nada reescribe el historial | [razonamiento conservado](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking) |
 | Mientras razona en silencio llegan eventos sin texto; descartarlos provoca tiempos agotados | Se reenvían como actividad | [bloques](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) |

@@ -56,12 +56,15 @@ from protocol.model import (
     Usage,
 )
 from providers.adapter import Adapter, Target
+from providers.compatible import Compatible
 from providers.profiles import PROFILES
 
 CREDENTIAL = "sk-inventada-para-la-prueba"
 PRIVATE = "texto privado de la cuenta"
 QUICK = Timeouts(connect=2, idle=5)
-every = pytest.mark.parametrize("kind", PROFILES)
+# Los que hablan Chat Completions. Anthropic tiene las suyas, en test_anthropic.py.
+COMPATIBLE = [kind for kind, profile in PROFILES.items() if isinstance(profile.adapter, Compatible)]
+every = pytest.mark.parametrize("kind", COMPATIBLE)
 both = pytest.mark.parametrize("streaming", [False, True], ids=["entera", "streaming"])
 USED = Usage(input=7, output=2)
 
@@ -431,7 +434,8 @@ def test_an_error_is_classified(
     upstream.always(error(*answer))
 
     async def work(outbound: Outbound) -> None:
-        for profile in PROFILES.values():
+        for profile in map(PROFILES.get, COMPATIBLE):
+            assert profile is not None
             for streaming in (False, True):
                 with pytest.raises(UpstreamFailure) as caught:
                     await once(outbound, profile.adapter, target(upstream), streaming)
@@ -440,7 +444,7 @@ def test_an_error_is_classified(
 
     run(upstream, work)
     # Una petición por llamada: aquí no se repite nada.
-    assert len(upstream.requests) == 2 * len(PROFILES)
+    assert len(upstream.requests) == 2 * len(COMPATIBLE)
 
 
 TOLD = "Invalid parameter: 'response_format' is not supported with this model"

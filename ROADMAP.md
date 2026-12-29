@@ -64,11 +64,10 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 | T2-03 | Piloto en KronDocs | — | Su administración deja elegir `openai_compatible`, que hoy solo leen sus servicios; chat con streaming y agentes con herramientas | M |
 | T2-04 | Piloto en KronFlow | — | Su dirección pasa a ser configurable; se respeta `allow_external_ai_transfer` | M |
 | T2-05 | Conexión desde KronRAG | — | Chat y embeddings, con `dimensions` y `encoding_format` | S |
-| T2-06 | Anthropic | — | La [traducción](providers/messages.py) existente envía y recibe; razonamiento intacto; tokens de caché contados | M |
 | T2-07 | Gemini | — | Igual con la [suya](providers/gemini.py); se decide entre `generateContent` e Interactions | M |
 | T0-06 | Respuestas reales | — | Las pruebas del [modelo canónico](docs/arquitectura.md#modelo-canónico) se repiten con respuestas grabadas de proveedores reales (P-04) | M |
 | T2-08 | Azure OpenAI, Mistral, DeepSeek, Hugging Face, vLLM y LM Studio | — | Un archivo de datos por proveedor y su prueba, sin tocar el núcleo | M |
-| T2-09 | Capacidades | T2-06 | Se sabe qué admite cada modelo y de dónde sale el dato; [lo no admitido](docs/arquitectura.md#parámetros-no-admitidos) se rechaza o se avisa; lo que no cabe en el contexto no se envía | M |
+| T2-09 | Capacidades | — | Se sabe qué admite cada modelo y de dónde sale el dato; [lo no admitido](docs/arquitectura.md#parámetros-no-admitidos) se rechaza o se avisa; lo que no cabe en el contexto no se envía | M |
 | T2-10 | Consola mínima | — | Proveedores, alias, claves y consumo; la primera respuesta sin terminal; claro y oscuro | L |
 | T2-11 | Ejemplos en Java, .NET, Go y LangChain | — | Cada uno se ejecuta en la CI contra la imagen | M |
 
