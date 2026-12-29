@@ -431,6 +431,16 @@ Uno por despliegue. Cuenta por separado dos clases de fallo:
 - **Si todos los destinos de un alias están cortados,** 503 `provider_paused`, con `retry-after` hasta la próxima prueba. Nada llega al proveedor.
 - **Con varias réplicas** cada una lleva los suyos, hasta T5-02.
 
+### Duplicados
+
+Con `Idempotency-Key` ([código](../gateway/idempotency.py), [pruebas](../tests/test_idempotency.py)), en memoria de cada proceso hasta T5-02:
+
+- **La clave** es la clave de API, la ruta y la cabecera. El cuerpo se compara por su huella SHA-256, sin importar el orden de los campos.
+- **La primera** va al proveedor; las que llegan mientras tanto esperan, hasta el tiempo límite total, y reciben la misma respuesta, también un stream entero, con `idempotent-replayed: true`. Si pasa el tiempo, 409 `idempotency_in_progress`.
+- **Con otro cuerpo,** 422 `idempotency_key_reused`.
+- **No se guarda** lo que se puede repetir sin coste, un 429 o un 503, ni una respuesta cortada porque la aplicación se fue. Lo demás, errores incluidos, 24 horas y hasta 10 000 respuestas.
+- **El ritmo de la clave** se cuenta antes: una repetición también gasta una ficha.
+
 ## Costos y presupuestos
 
 Los importes son decimales exactos, nunca coma flotante, y cada uno dice de dónde sale: `reported` (lo dio el proveedor), `calculated` (tokens informados × precio), `estimated` (sin consumo informado) o `unknown` (sin precio). **Desconocido no es cero.** Cada registro guarda la versión del precio usada; cambiar un precio no reescribe el pasado.

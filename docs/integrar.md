@@ -307,12 +307,14 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |
 | `provider_rate_limited`, `provider_overloaded`, `provider_unreachable` | 429, 503, 503 | Esperar y repetir. Los SDK de OpenAI lo hacen solos |
 | `rate_limited` | 429 | Tu clave, o los destinos de ese alias, van al límite de peticiones por minuto o a la vez que fijó quien administra. `retry-after` dice cuánto esperar; los SDK de OpenAI lo respetan solos |
+| `idempotency_key_reused`, `idempotency_in_progress` | 422, 409 | Esa `Idempotency-Key` ya se usó con otro cuerpo, o la primera petición con ella sigue en curso pasado el tiempo límite |
 | `provider_paused` | 503 | Los destinos de ese alias fallan una y otra vez, y KronLLM espera antes de volver a probar. `retry-after` dice cuánto |
 | `provider_interrupted`, `provider_failed` | 502 | **Pudo cobrarse.** No lo repitas sin que lo decida una persona |
 | `provider_quota`, `provider_credential`, `provider_model_not_found`, `provider_blocked`, `credential_unreadable` | 502; el último, 503 | Lo arregla quien administra KronLLM |
 | `unavailable`, `internal_error` | 503, 500 | Fallo de KronLLM |
 
 - **Un stream puede fallar después de un 200.** Entonces llega un `error` dentro y no llega `[DONE]`. El SDK de OpenAI para Python lo lanza como excepción.
+- **`Idempotency-Key`** evita cobrar dos veces lo mismo: si la aplicación repite una petición con la misma cabecera y el mismo cuerpo, también a la vez, solo una llega al proveedor y las demás reciben su respuesta, con `idempotent-replayed: true`. Usa un texto visible de hasta 255 caracteres, como un UUID, distinto por petición. Dura 24 horas, por clave y ruta. Un 429 o un 503 no se guarda: se puede repetir.
 - **`x-should-retry: false`** acompaña a lo que no conviene repetir, también a lo que KronLLM ya repitió. El SDK de Python lo respeta; si llamas por HTTP, respétalo tú.
 - **`x-kronllm-dropped-params`** dice qué se omitió porque ese modelo no lo admite.
 - **`x-request-id`** va en toda respuesta. Anótalo al registrar un error: con él, quien administra KronLLM encuentra la petición en la salida de `serve`. En el SDK de Python es `error.request_id`.
