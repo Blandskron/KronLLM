@@ -304,6 +304,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `model_not_found` | 404 | Usar un alias de `/v1/models`: ese no existe o la clave no puede usarlo |
 | `unsupported_parameter`, `invalid_request` | 400 | Corregir el campo que dice `param` |
 | `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido; el mensaje dice qué |
+| `output_limit_exceeded` | 400 | Tu organización o tu proyecto ponen un tope a la salida: pedir menos `max_tokens` |
 | `context_length_exceeded` | 400 | No cabe en el modelo de ese alias: acortar los mensajes o pedir menos `max_tokens`, según `param` |
 | `request_too_large`, `unsupported_media_type`, `request_timeout` | 413, 415, 408 | Corregir el envío |
 | `not_found`, `method_not_allowed` | 404, 405 | Corregir la ruta o el método: solo existen las tres de arriba |

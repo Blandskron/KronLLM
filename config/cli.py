@@ -275,6 +275,36 @@ def _organization() -> Organization:
     return organization(_chosen)
 
 
+def _policy(
+    action: str,
+    project: str | None,
+    models: list[str] | None,
+    *,
+    local: bool,
+    max_output: int | None,
+) -> None:
+    from access.policy import clear_policy, rules, set_policy
+    from tenancy.services import project as find_project
+
+    organization = _organization()
+    chosen = None if project is None else find_project(organization, project)
+    if action == "set":
+        set_policy(
+            organization,
+            project=chosen,
+            allowed=models,
+            local_only=local,
+            max_output_tokens=max_output,
+        )
+    elif action == "clear":
+        clear_policy(organization, chosen)
+    found = rules(organization, chosen)
+    allowed = "todos" if found.allowed is None else ", ".join(sorted(found.allowed))
+    print(f"modelos: {allowed}")
+    print(f"solo local: {'sí' if found.local_only else 'no'}")
+    print(f"salida máxima: {found.max_output_tokens or 'sin tope'}")
+
+
 def _webhook(action: str, url: str) -> None:
     from catalog.webhooks import remove_webhook, set_webhook, webhook
 
@@ -628,6 +658,21 @@ def _parser() -> argparse.ArgumentParser:
     plan("list", "Cada presupuesto con lo gastado y lo reservado este mes.")
     dropped = plan("remove", "Quita un presupuesto.")
     dropped.add_argument("currency", metavar="moneda")
+    rules = order("policy", "Mínimos de la organización, que un proyecto solo puede endurecer.")
+    acts = rules.add_subparsers(dest="action", metavar="acción", required=True)
+    for name, text in (
+        ("show", "Enseña los mínimos, y lo que vale para el proyecto si se dice."),
+        ("set", "Sustituye los mínimos de la organización o, con --project, los de un proyecto."),
+        ("clear", "Quita los mínimos de la organización o de un proyecto."),
+    ):
+        act = acts.add_parser(name, help=text, description=text, allow_abbrev=False)
+        act.add_argument("--project", metavar="PROYECTO")
+        if name == "set":
+            text = "solo este destino, como nube/llama-3.3-70b; se repite. Sin él, todos"
+            act.add_argument("--model", action="append", metavar="PROVEEDOR/MODELO", help=text)
+            act.add_argument("--local", action="store_true", help="solo proveedores locales")
+            text = "tope de salida por petición, en tokens"
+            act.add_argument("--max-output", type=int, metavar="TOKENS", help=text)
     hooks = order("webhook", "Adónde se avisa al llegar a un umbral de un presupuesto.")
     steps_ = hooks.add_subparsers(dest="action", metavar="acción", required=True)
     put = steps_.add_parser("set", help="Pone o cambia la dirección y escribe el secreto nuevo.")
@@ -702,6 +747,14 @@ def _run(options: argparse.Namespace) -> int:
                 getattr(options, "project", None),
                 getattr(options, "key", None),
                 getattr(options, "alert", None),
+            )
+        case "policy":
+            _policy(
+                options.action,
+                options.project,
+                getattr(options, "model", None),
+                local=getattr(options, "local", False),
+                max_output=getattr(options, "max_output", None),
             )
         case "webhook":
             _webhook(options.action, getattr(options, "url", ""))

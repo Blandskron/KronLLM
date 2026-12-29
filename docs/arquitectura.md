@@ -224,6 +224,21 @@ Cada organización ve solo lo suyo: proveedores, alias, claves, precios, roles, 
 - **La prueba de cruce** llena dos organizaciones y comprueba que ninguna ruta de `/v1` ni ningún listado de la terminal enseña lo de la otra.
 - **Quién puede crear organizaciones:** quien ejecuta órdenes en el servidor. Con la consola, el propietario (T4-08).
 
+### Mínimos
+
+La organización fija qué destinos se pueden usar, si solo locales y un tope de salida; un proyecto solo los endurece ([código](../access/policy.py), [pruebas](../tests/test_policy.py)).
+
+| Orden | Hace |
+|---|---|
+| `kronllm policy set --model casa/llama --max-output 2000` | Sustituye los de la organización. `--model` se repite; sin él, todos. `--local`, solo proveedores locales |
+| `kronllm policy set --project web --local` | Los de un proyecto: lo que no dice lo hereda, y no puede aflojar lo de la organización |
+| `kronllm policy show --project web` | Lo que vale para ese proyecto, ya sumado |
+| `kronllm policy clear` | Los quita; con `--project`, solo los del proyecto |
+
+- **Se suman al leer las claves:** cada clave lleva ya lo que vale para su proyecto. Los modelos que permiten los dos, local si lo pide cualquiera y el tope menor. Un cambio llega en 5 segundos como mucho.
+- **Un destino no permitido no existe para esa clave:** ni se lista ni se usa, como un alias que no puede usar (A-08).
+- **El tope de salida** se pone como `max_tokens` si la petición no lo dice, y si pide más, 400 `output_limit_exceeded`.
+
 ### Roles y permisos
 
 Todo el plano de control pregunta a una sola decisión, `allowed(quién, permiso, organización)` ([tabla](../access/permissions.py), [con la base](../access/members.py), [pruebas](../tests/test_permissions.py)). Deniega por defecto: un permiso o un rol que no reconoce no da nada, y una cuenta desactivada no tiene nada.
