@@ -1,6 +1,7 @@
 """T5-04: plazos por tipo de dato; se comprueba que desaparece."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -72,19 +73,20 @@ def test_what_passed_its_term_disappears_and_the_rest_stays(settings: Any) -> No
     assert purge(NOW) == {"requests": 0, "alerts": 0, "sessions": 0, "attempts": 0}
 
 
-def test_the_term_comes_from_the_environment(settings: Any) -> None:
-    settings.KRONLLM = load({"KRONLLM_DATA_DIR": "/datos", "KRONLLM_KEEP_REQUESTS_DAYS": "7"})
+def test_the_term_comes_from_the_environment(settings: Any, tmp_path: Path) -> None:
+    folder = str(tmp_path)
+    settings.KRONLLM = load({"KRONLLM_DATA_DIR": folder, "KRONLLM_KEEP_REQUESTS_DAYS": "7"})
     mine = default_organization()
     requested(mine, NOW - timedelta(days=8))
 
     assert purge(NOW)["requests"] == 1
 
 
-def test_by_default_ninety_days() -> None:
-    assert load({"KRONLLM_DATA_DIR": "/datos"}).keep_requests_days == 90
+def test_by_default_ninety_days(tmp_path: Path) -> None:
+    assert load({"KRONLLM_DATA_DIR": str(tmp_path)}).keep_requests_days == 90
 
 
 @pytest.mark.parametrize("wrong", ["0", "-1", "3651", "siete", ""])
-def test_a_wrong_term_stops_the_start(wrong: str) -> None:
+def test_a_wrong_term_stops_the_start(wrong: str, tmp_path: Path) -> None:
     with pytest.raises(ConfigurationError, match="KRONLLM_KEEP_REQUESTS_DAYS"):
-        load({"KRONLLM_DATA_DIR": "/datos", "KRONLLM_KEEP_REQUESTS_DAYS": wrong})
+        load({"KRONLLM_DATA_DIR": str(tmp_path), "KRONLLM_KEEP_REQUESTS_DAYS": wrong})
