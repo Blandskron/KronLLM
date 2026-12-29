@@ -4,6 +4,7 @@ from typing import ClassVar
 from django.db import models
 from django.db.models.functions import Lower
 
+from core.boundary import Boundary
 from tenancy.models import OrganizationOwned
 
 
@@ -15,6 +16,13 @@ class Provider(OrganizationOwned):
     # Uno de ``providers.profiles``. Sin lista en la base: añadir un proveedor no la cambia.
     kind = models.CharField("tipo", max_length=63)
     base_url = models.CharField("dirección", max_length=500)
+    # Lo declara quien administra (ADR-10). Sin decirlo, externo: lo que no sabe si sale, sale.
+    boundary = models.CharField(
+        "frontera",
+        max_length=8,
+        choices=[(b.value, b.value) for b in Boundary],
+        default=Boundary.EXTERNAL.value,
+    )
     created_at = models.DateTimeField("creado", auto_now_add=True)
 
     class Meta:
@@ -26,6 +34,10 @@ class Provider(OrganizationOwned):
             ),
             models.CheckConstraint(
                 condition=models.Q(name=Lower("name")), name="provider_name_lowercase"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(boundary__in=[b.value for b in Boundary]),
+                name="provider_boundary_known",
             ),
         ]
 

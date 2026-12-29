@@ -15,6 +15,7 @@ from django.db.models import QuerySet
 from audit.services import record
 from catalog.models import Alias, Credential, Provider
 from core import master_key
+from core.boundary import Boundary
 from core.cipher import CannotOpen, Cipher, Place, Purpose
 from core.net import NetworkError, destination
 from core.secret import Secret
@@ -88,9 +89,15 @@ def save_provider(
     *,
     base_url: str | None = None,
     credential: Secret[str] | None = None,
+    boundary: str = Boundary.EXTERNAL,
 ) -> Provider:
-    """Lo crea o lo cambia. Sin ``credential``, y en la misma dirección, conserva la que tenga."""
+    """Lo crea o lo cambia. Sin ``credential``, y en la misma dirección, conserva la que tenga.
+
+    ``boundary`` es si lo enviado sale de la red propia; sin decirlo, sale (ADR-10).
+    """
     _name(name)
+    if boundary not in set(Boundary):
+        raise CatalogError("la frontera de un proveedor es «local» o «external»")
     if (profile := PROFILES.get(kind)) is None:
         raise CatalogError(f"el tipo de proveedor debe ser uno de: {', '.join(PROFILES)}")
     if (chosen := base_url or profile.base_url) is None:
@@ -99,7 +106,7 @@ def save_provider(
     with transaction.atomic():
         lock()
         found = Provider.objects.in_organization(organization).filter(name=name).first()
-        before = None if found is None else (found.kind, found.base_url)
+        before = None if found is None else (found.kind, found.base_url, found.boundary)
         provider = found or Provider(organization=organization, name=name)
         stored = _credentials(provider).exists()
         if credential is None and stored and provider.base_url != url:
@@ -107,11 +114,12 @@ def save_provider(
             raise CatalogError("al cambiar la dirección hay que volver a dar la credencial")
         if credential is None and not stored and profile.needs_credential:
             raise CatalogError(f"un proveedor «{kind}» necesita credencial")
-        provider.kind, provider.base_url = kind, url
+        provider.kind, provider.base_url, provider.boundary = kind, url, Boundary(boundary)
         provider.save()
-        if before != (kind, url):
+        if before != (kind, url, boundary):
             action = "provider.create" if before is None else "provider.update"
-            record(action, name, organization_id=organization.pk, kind=kind, base_url=url)
+            details = {"kind": kind, "base_url": url, "boundary": str(boundary)}
+            record(action, name, organization_id=organization.pk, **details)
         if credential is not None and not _holds(provider, credential):
             sealed = cipher().seal(credential, place(provider))
             Credential.objects.in_organization(organization).update_or_create(

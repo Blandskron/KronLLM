@@ -193,7 +193,10 @@ PROVIDER = '[providers.x]\nkind = "openai-compatible"\nbase_url = "https://a.tes
     [
         ("", "[providers.nombre]"),
         ("[otra.x]\na = 1", "[providers.nombre]"),
-        (f'{PROVIDER}api_key = "{VALUE}"', "proveedor «x»: solo admite base_url, credential_file"),
+        (
+            f'{PROVIDER}api_key = "{VALUE}"',
+            "proveedor «x»: solo admite base_url, boundary, credential_file",
+        ),
         (f'{PROVIDER}"{VALUE}" = 1', "La credencial no se escribe aquí"),
         (f'{PROVIDER}credential_file = "{VALUE}"', "proveedor «x»: no se puede leer"),
         (f"[providers.x]\nkind = {VALUE}", "línea 2, columna 8"),
@@ -396,3 +399,23 @@ def test_a_wrong_configuration_is_told_the_same_way(tmp_path: Path) -> None:
         (tmp_path / "master.key").chmod(0o600)
     assert run(KRONLLM_DATA_DIR=str(tmp_path)) == ("master_key", "invalid")
     assert run(KRONLLM_DATA_DIR=str(tmp_path / "nada")) == ("database", "unreachable")
+
+
+def test_the_boundary_is_declared_and_external_unless_said(
+    order: Order, folder: Path, empty: Organization
+) -> None:
+    """T2-01: «local» lo declara quien administra; sin decirlo, sale (ADR-10)."""
+    (folder / "kronllm.toml").write_text(
+        GOOD.replace('base_url = "https://', 'boundary = "local"\nbase_url = "https://'),
+        encoding="utf-8",
+    )
+
+    assert order("apply")[0] == 0
+
+    found = dict(Provider.objects.in_organization(empty).values_list("name", "boundary"))
+    assert found == {"openai": "external", "propio": "local"}
+    (folder / "kronllm.toml").write_text(
+        GOOD.replace('"openai"\ncred', '"openai"\nboundary = "fuera"\ncred'), encoding="utf-8"
+    )
+    code, _, notice = order("apply")
+    assert (code, "«local» o «external»" in notice) == (1, True)

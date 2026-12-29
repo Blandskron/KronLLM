@@ -23,6 +23,7 @@ from catalog.services import (
     save_alias,
     save_provider,
 )
+from core.boundary import Boundary
 from tenancy.models import Organization
 
 FILE = "kronllm.toml"
@@ -84,7 +85,9 @@ def read(path: Path) -> Declaration:
     if not found or not found.keys() <= {"providers", "aliases"}:
         raise CatalogError("el archivo lleva apartados [providers.nombre] y [aliases.nombre]")
     return Declaration(
-        _entries(found, "providers", PROVIDER, {"kind"}, {"base_url", "credential_file"}),
+        _entries(
+            found, "providers", PROVIDER, {"kind"}, {"base_url", "credential_file", "boundary"}
+        ),
         _entries(found, "aliases", ALIAS, {"provider", "model"}, set()),
         path.absolute().parent,
     )
@@ -134,9 +137,15 @@ def apply(organization: Organization, declaration: Declaration) -> list[Applied]
         for entry in declaration.providers:
             kind, base_url = entry.fields["kind"], entry.fields.get("base_url")
             credential = credentials.get(entry.name)
+            boundary = entry.fields.get("boundary", Boundary.EXTERNAL)
             with _naming(entry):
                 save_provider(
-                    organization, entry.name, kind, base_url=base_url, credential=credential
+                    organization,
+                    entry.name,
+                    kind,
+                    base_url=base_url,
+                    credential=credential,
+                    boundary=boundary,
                 )
         for entry in declaration.aliases:
             with _naming(entry):

@@ -65,6 +65,8 @@ class ApiKey(OrganizationOwned):
     hash = models.CharField(max_length=64, editable=False)
     # Nombres de alias. Nulo es todos; una lista vacía, ninguno.
     aliases = models.JSONField("alias permitidos", null=True)
+    # Solo destinos «local» (ADR-10): ningún alias la lleva a un proveedor externo.
+    local_only = models.BooleanField("solo local", default=False)
     created_at = models.DateTimeField("creada", auto_now_add=True)
     expires_at = models.DateTimeField("caduca", null=True)
     revoked_at = models.DateTimeField("revocada", null=True, editable=False)

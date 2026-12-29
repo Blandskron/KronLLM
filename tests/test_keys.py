@@ -19,6 +19,7 @@ from access.models import ApiKey
 from access.services import AccessError
 from catalog.services import save_alias, save_provider
 from config import cli
+from core.boundary import Boundary
 from tenancy.live import Live, Unavailable
 from tenancy.models import Organization
 from tenancy.services import default_organization, default_project
@@ -102,14 +103,17 @@ def test_a_wrong_key_opens_nothing(mine: Organization) -> None:
 
 # --- Permisos
 
+LOCAL, EXTERNAL = Boundary.LOCAL, Boundary.EXTERNAL
+
 
 def test_a_limited_key_only_uses_its_aliases(mine: Organization) -> None:
     everything, some = find(new(mine)[1]), find(new(mine, aliases=["b", "a", "b"])[1])
 
     assert everything is not None
-    assert everything.may_use("cualquiera")
+    assert everything.may_use("cualquiera", EXTERNAL)
     assert some is not None
-    assert [name for name in ("a", "b", "c", "A", "") if some.may_use(name)] == ["a", "b"]
+    names = ("a", "b", "c", "A", "")
+    assert [name for name in names if some.may_use(name, EXTERNAL)] == ["a", "b"]
 
 
 def test_an_empty_list_is_not_everything(mine: Organization) -> None:
@@ -121,7 +125,21 @@ def test_an_empty_list_is_not_everything(mine: Organization) -> None:
     ApiKey.objects.in_organization(mine).filter(pk=row.pk).update(aliases=[])
     caller = find(key)
     assert caller is not None
-    assert not caller.may_use("a")
+    assert not caller.may_use("a", LOCAL)
+
+
+def test_a_local_key_never_reaches_an_external_destination(mine: Organization) -> None:
+    """T2-01: ni con todos los alias, ni con uno que nombre expresamente (ADR-10)."""
+    local, limited = (
+        find(new(mine, local_only=True)[1]),
+        find(new(mine, aliases=["a"], local_only=True)[1]),
+    )
+
+    assert local is not None
+    assert limited is not None
+    assert (local.may_use("a", LOCAL), local.may_use("a", EXTERNAL)) == (True, False)
+    assert (limited.may_use("a", LOCAL), limited.may_use("a", EXTERNAL)) == (True, False)
+    assert not limited.may_use("b", LOCAL)
 
 
 def test_each_key_belongs_to_its_organization(mine: Organization) -> None:
@@ -326,6 +344,15 @@ def test_create_writes_the_key_and_nothing_else(order: Order) -> None:
     assert find(output.removesuffix("\n")) is not None
     assert output.strip() not in notice
     assert "todos los alias  no caduca" in notice
+
+
+def test_a_key_is_limited_to_local_from_the_terminal(order: Order) -> None:
+    code, output, notice = order("create", "app", "--local")
+
+    caller = find(output.strip())
+    assert (code, caller is not None and caller.local_only) == (0, True)
+    assert "todos los alias, solo locales" in notice
+    assert "solo locales" in order("list")[1]
 
 
 def test_a_key_is_limited_from_the_terminal(order: Order, mine: Organization) -> None:

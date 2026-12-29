@@ -60,10 +60,9 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T2-01 | Frontera de datos | — | Todo destino es `local` o `external`; una clave limitada a `local` no llega a un externo por ningún alias ([ADR-10](docs/arquitectura.md#adr-10)) | S |
-| T2-02 | Piloto en KronLearn | T2-01 | Solo con entorno; su modo JSON funciona; sin consentimiento, nada sale | S |
-| T2-03 | Piloto en KronDocs | T2-01 | Su administración deja elegir `openai_compatible`, que hoy solo leen sus servicios; chat con streaming y agentes con herramientas | M |
-| T2-04 | Piloto en KronFlow | T2-01 | Su dirección pasa a ser configurable; se respeta `allow_external_ai_transfer` | M |
+| T2-02 | Piloto en KronLearn | — | Solo con entorno; su modo JSON funciona; sin consentimiento, nada sale | S |
+| T2-03 | Piloto en KronDocs | — | Su administración deja elegir `openai_compatible`, que hoy solo leen sus servicios; chat con streaming y agentes con herramientas | M |
+| T2-04 | Piloto en KronFlow | — | Su dirección pasa a ser configurable; se respeta `allow_external_ai_transfer` | M |
 | T2-05 | Conexión desde KronRAG | — | Chat y embeddings, con `dimensions` y `encoding_format` | S |
 | T2-06 | Anthropic | — | La [traducción](providers/messages.py) existente envía y recibe; razonamiento intacto; tokens de caché contados | M |
 | T2-07 | Gemini | — | Igual con la [suya](providers/gemini.py); se decide entre `generateContent` e Interactions | M |

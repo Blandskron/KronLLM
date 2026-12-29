@@ -141,6 +141,7 @@ No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en
 - **La credencial entra por un archivo,** en UTF-8 y sin nada más dentro. Se cifra, se puede sustituir y ninguna orden la enseña.
 - **Está atada a su proveedor y a su dirección.** Al cambiar la dirección hay que volver a darla, y quien altere la base sin la clave maestra no puede enviarla a otro servidor.
 - **Un alias lleva a un modelo de un proveedor.** Cambiar adónde lleva no toca las aplicaciones.
+- **Cada proveedor es `local` o `external`,** su [frontera de datos](#adr-10): `boundary` en `kronllm.toml`. Sin decirlo es `external`, porque KronLLM no puede saber qué hay detrás de una dirección. Cambiarla es un cambio auditado.
 - **Todavía no se borran** proveedores ni alias: se sustituyen.
 
 **Probar la conexión** pide la lista de modelos, que no genera nada. Solo ocurre cuando alguien lo pide, y el resultado dice qué mirar:
@@ -178,12 +179,13 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 
 | Orden | Hace |
 |---|---|
-| `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--days`, caduca |
+| `kronllm keys create app` | Crea una clave y escribe solo la clave, para guardarla en un archivo. Con `--alias`, que se repite, la limita a esos alias; con `--local`, a los que llevan a un proveedor `local`; con `--days`, caduca |
 | `kronllm keys list` | Identificador, aplicación, estado, alias y caducidad. Nunca el secreto |
 | `kronllm keys revoke kllm_…` | La anula. Admite el identificador o la clave entera, si es lo que se ha filtrado |
 
 - **Se enseña una vez.** La clave es `kllm_<identificador>_<secreto>`, con 256 bits al azar, y solo se guarda su huella.
 - **Sin `--alias` vale para todos,** también los que se creen después. Sin `--days` no caduca.
+- **Con `--local`, nada sale de tu red por ningún alias** ([ADR-10](#adr-10), [pruebas](../tests/test_server.py)). Se mira la frontera del destino en cada petición y al listar: un alias externo responde como uno que no existe, aunque la clave lo nombre. Si un proveedor pasa a `external`, deja de llegar en 5 segundos como mucho.
 - **Cambiarla sin cortes:** crea otra con el mismo nombre, ponla en la aplicación y revoca la anterior.
 - **Revocar tarda 5 segundos como mucho.** El servidor comprueba las claves en memoria y las relee cada 2. La caducidad se mira en cada petición.
 - **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
@@ -596,6 +598,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 - **Porque** quien elige un modelo local suele hacerlo para que sus datos no salgan. KronCode ya lo prohíbe por contrato.
 - **Cómo:** `local` o `external` es un dato obligatorio del despliegue. Un alias que mezcle los dos exige activar «puede salir», y la consola lo muestra siempre.
 - `local` lo declara quien administra: KronLLM no puede saber qué hay detrás de una dirección privada.
+- **Hecho** con un destino por alias: la frontera va en el proveedor, y una clave `--local` solo llega a los `local` ([código](../access/keys.py), [pruebas](../tests/test_keys.py)). Los alias que mezclen destinos llegan con T3-01.
 
 ### ADR-11
 
