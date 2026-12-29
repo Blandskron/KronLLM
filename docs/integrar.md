@@ -66,6 +66,7 @@ uv run kronllm serve                            # atiende en http://127.0.0.1:80
 - **Si algo falla, ejecuta `doctor`** y haz lo que diga `fix`. `"ok": true` significa que una aplicación con clave puede recibir respuesta en cuanto `serve` esté en marcha. [Todos los códigos](arquitectura.md#diagnóstico).
 - **Para cambiar algo,** edita el archivo y repite `apply`. No hay que reiniciar. Repetirlo sin cambios no hace nada.
 - **Quitar algo del archivo no lo borra:** `apply` avisa de lo que sigue registrado.
+- **Copia:** `uv run kronllm backup ruta/copia.sqlite3`. Guarda aparte `master.key`, de la carpeta de datos: sin ella la copia no se recupera. [Cómo restaurarla](arquitectura.md#copia-y-restauración).
 - La clave que escribe `keys create` va en `LLM_API_KEY`. En Windows PowerShell 5.1, `>` escribe en UTF-16; usa `| Out-File -Encoding ascii ruta/clave`.
 
 ## 2. Preparar el proyecto

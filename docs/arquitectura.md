@@ -74,6 +74,20 @@ Un archivo, por defecto `master.key` en la carpeta de datos ([código](../core/m
 - **Rotar:** `kronllm rotate-master-key` añade una clave nueva, vuelve a cifrar cada credencial y retira la vieja. Si se corta, repetirla la termina. Cierra las sesiones de la consola, y las copias anteriores siguen necesitando la clave de entonces.
 - **Con una clave externa,** pon la nueva en la primera línea del archivo, deja la vieja debajo, ejecuta la misma orden y quita la vieja.
 
+### Copia y restauración
+
+**La copia no lleva la clave maestra.** Guárdala aparte, una vez y después de cada rotación: sin ella la copia no se recupera, y con las dos se abren las credenciales ([código](../installation/backup.py), [pruebas](../tests/test_backup.py)).
+
+| Orden | Hace |
+|---|---|
+| `kronllm backup ARCHIVO` | Copia la base en un solo archivo, también con `serve` en marcha, y dice qué clave maestra la abre |
+| `kronllm restore ARCHIVO --key ARCHIVO` | La pone en una carpeta de datos sin base, junto con la clave. Sin `--key`, usa la que ya esté en su sitio |
+
+- **Restaurar comprueba antes de dar nada por bueno:** que el archivo es una base de KronLLM entera, que no es de una versión más nueva y que la clave abre cada credencial. Si algo falla, la carpeta queda como estaba.
+- **Una copia de una versión anterior** se pone al día al restaurarla.
+- **No pisa:** ni una base que ya exista ni otra clave maestra. Hacer la copia no es un cambio y no deja hecho en la auditoría; restaurarla, sí.
+- **Solo SQLite.** Con PostgreSQL, la copia la hacen `pg_dump` y `pg_restore`, y la clave maestra se guarda igual, aparte.
+
 ### Salida de red
 
 Quien registra un proveedor escribe su dirección, y KronLLM la llama desde dentro de tu red. Por eso hay una sola salida ([código](../core/net.py), [pruebas](../tests/test_net.py), [ADR-05](#adr-05)).
@@ -434,6 +448,7 @@ Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas s
 | `api_key.create`, `api_key.revoke` | Con su parte pública |
 | `setup_code.issue`, `owner.create`, `owner.recover` | Con el identificador del propietario, no su correo |
 | `master_key.create`, `master_key.rotate`, `master_key.retire` | Con el identificador de la clave maestra |
+| `backup.restore` | Se restaura una copia. Con el identificador de la clave maestra que la abre |
 
 - **En la misma transacción que el cambio:** si no se puede anotar, no se cambia. El archivo de la clave maestra no es parte de la base: un corte justo al cambiarlo puede dejarlo sin su hecho.
 - **Solo se añade.** KronLLM no cambia ni borra un hecho; quien administra la base, sí podría.

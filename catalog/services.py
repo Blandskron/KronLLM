@@ -206,6 +206,17 @@ def has_credentials() -> bool:
     return Credential.objects.across_organizations().exists()
 
 
+def unreadable_credentials() -> list[str]:
+    """Los proveedores cuya credencial no abre la clave maestra. Solo mira: no cambia nada."""
+    opener, names = cipher(), []
+    for row in Credential.objects.across_organizations().select_related("provider"):
+        try:
+            opener.open(row.sealed, place(row.provider))
+        except CannotOpen:
+            names.append(row.provider.name)
+    return sorted(names)
+
+
 def renew_credentials() -> int:
     """Pasa todas a la clave maestra actual, dentro de ``lock``. Devuelve cuántas cambió."""
     current, renewed = cipher(), 0

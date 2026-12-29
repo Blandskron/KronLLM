@@ -95,6 +95,25 @@ def _rotate_master_key() -> None:
         print("Las credenciales usan la primera clave del archivo. Ya puedes quitar las demás.")
 
 
+def _backup(destination: Path) -> None:
+    from installation.backup import backup
+
+    keyring = backup(destination)
+    print(f"Copia hecha en {destination}.")
+    print(
+        f"Se abre con la clave maestra {keyring.current.id}. Guárdala aparte, no junto a la copia: "
+        "sin ella no se recupera, y con las dos se abren las credenciales.",
+        file=sys.stderr,
+    )
+
+
+def _restore(source: Path, key: Path | None) -> None:
+    from installation.backup import restore
+
+    restore(source, key)
+    print("Copia restaurada y al día. Comprueba el resto con «kronllm doctor».")
+
+
 def _apply(file: Path) -> None:
     from catalog.declared import Change, apply, read
     from tenancy.services import default_organization
@@ -290,6 +309,14 @@ def _parser() -> argparse.ArgumentParser:
     recover.add_argument("--email", help="hace falta si hay varios")
     password(recover)
     order("rotate-master-key", "Cambia la clave maestra y vuelve a cifrar las credenciales.")
+    text = "Copia la base en un archivo, también con «serve» en marcha. Sin la clave maestra."
+    copy = order("backup", text)
+    copy.add_argument("destination", type=Path, metavar="ARCHIVO")
+    text = "Restaura una copia en una carpeta de datos sin base. Comprueba que la clave la abre."
+    restore = order("restore", text)
+    restore.add_argument("source", type=Path, metavar="ARCHIVO", help="la copia")
+    text = "la clave maestra de cuando se hizo la copia, si no está ya en su sitio"
+    restore.add_argument("--key", type=Path, metavar="ARCHIVO", help=text)
     text = "Crea o cambia los proveedores y alias que dice kronllm.toml. No borra nada."
     apply = order("apply", text)
     text = "kronllm.toml de esta carpeta, si no se dice"
@@ -339,6 +366,10 @@ def _run(options: argparse.Namespace) -> int:
             _recover_owner(options.email, options.password_file)
         case "rotate-master-key":
             _rotate_master_key()
+        case "backup":
+            _backup(options.destination)
+        case "restore":
+            _restore(options.source, options.key)
         case "apply":
             _apply(options.file)
         case "doctor":
