@@ -73,6 +73,7 @@ Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre
 | `KRONLLM_MASTER_KEY_FILE` | Clave maestra montada desde fuera. KronLLM la lee; no la crea ni la rota |
 | `KRONLLM_PUBLIC_URL` | Dirección con la que se abre la consola, como `https://llm.example.com`. Con `https`, las cookies exigen conexión cifrada. Sin ella, la consola solo se podrá abrir desde el propio equipo |
 | `KRONLLM_PRIVATE_PROVIDERS` | Modelos en tu propia red, como `ollama:11434,10.0.0.5:8000`. Sin ella, solo se sale a Internet |
+| `KRONLLM_KEEP_REQUESTS_DAYS` | Días que se guarda el registro de cada petición, de 1 a 3650. Sin ella, 90. [Retención](#retención) |
 
 ### Clave maestra
 
@@ -649,6 +650,21 @@ Cada petición de chat o embeddings que llega a un alias deja una fila: alias, c
 - **`attempts`** cuenta los envíos al proveedor, con reintentos y otros destinos; `provider` y `model` son los del último. Cero si no se llegó a enviar; vacío en las de antes de contarlos.
 - **Se escribe por lotes cada segundo** ([ADR-03](#adr-03)). Al apagar se guarda lo pendiente, con 5 segundos de margen; lo que no quepa se dice en el registro. Si el proceso muere de golpe se pierde lo último, un segundo más o menos.
 - **Sin costo** ni caducidad todavía.
+
+### Retención
+
+El `worker` borra cada hora lo que ha pasado su plazo ([código](../usage/retention.py), [pruebas](../tests/test_retention.py)). Por partes, para no bloquear la base.
+
+| Dato | Se guarda |
+|---|---|
+| Registro de cada petición | `KRONLLM_KEEP_REQUESTS_DAYS`, 90 días si no se dice |
+| Avisos de consumo enviados o agotados | Lo mismo; uno pendiente se queda |
+| Sesiones de la consola caducadas | Nada |
+| Contadores de intentos caducados | Nada |
+| Auditoría | Siempre: es la prueba de quién cambió qué (A-18). `kronllm audit` la exporta |
+
+- **Contenido de las peticiones:** no se guarda, así que no hay nada que borrar (ADR-12).
+- **Una copia** conserva lo que había al hacerla: su plazo lo decide quien la guarda.
 
 ### Lo que falta
 
