@@ -22,6 +22,29 @@ class Mistake(Exception):
     """Algo que debe corregir quien escribe la orden."""
 
 
+# El código que acompaña a cada fallo, por su clase y en este orden: una subclase antes que su
+# clase. Son estables y el manual los explica (docs/integrar.md#errores-de-las-órdenes).
+CODES = (
+    ("core.master_key.MasterKeyError", "master_key"),
+    ("core.settings.ConfigurationError", "configuration"),
+    ("config.cli.Mistake", "order"),
+    ("access.services.AccessError", "access"),
+    ("catalog.services.CatalogError", "catalog"),
+    ("installation.services.InstallationError", "installation"),
+    ("usage.services.UsageError", "usage"),
+    ("django.core.exceptions.ValidationError", "invalid"),
+    ("django.db.utils.Error", "database"),
+)
+# Los que no salen de una excepción.
+NOT_READY = "not_ready"
+
+
+def _code(error: Exception) -> str:
+    """Por nombre: importar aquí las clases arrancaría Django antes de tiempo."""
+    names = {f"{kind.__module__}.{kind.__qualname__}" for kind in type(error).__mro__}
+    return next(code for name, code in CODES if name in names)
+
+
 def _password(file: Path | None) -> str:
     """Nunca como argumento: quedaría en el historial y en la lista de procesos."""
     if file is not None:
@@ -290,7 +313,7 @@ def _health(port: int) -> int:
         print("KronLLM está listo.")
         return 0
     state = "no responde" if status is None else f"no está listo (HTTP {status})"
-    return _fail(f"{state} en el puerto {port}; «kronllm doctor» dice por qué")
+    return _fail(f"{state} en el puerto {port}; «kronllm doctor» dice por qué", NOT_READY)
 
 
 def _port(text: str) -> int:
@@ -450,7 +473,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigurationError as error:
         if options.order == "doctor":
             return _tell([_not_configured(error)], as_json=options.json)
-        return _fail(str(error))
+        return _fail(str(error), _code(error))
 
     from django.core.exceptions import ValidationError
     from django.db import OperationalError, ProgrammingError
@@ -466,14 +489,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         with acting(Actor.TERMINAL):
             return _run(options)
     except known as error:
-        return _fail(str(error))
+        return _fail(str(error), _code(error))
     except ValidationError as error:
-        return _fail(" ".join(error.messages))
-    except OperationalError, ProgrammingError:
+        return _fail(" ".join(error.messages), _code(error))
+    except (OperationalError, ProgrammingError) as error:
         # Sin el mensaje original: puede llevar el servidor y el usuario de la base.
-        return _fail("la base de datos no responde o le falta «kronllm migrate»")
+        return _fail("la base de datos no responde o le falta «kronllm migrate»", _code(error))
 
 
-def _fail(message: str) -> int:
-    print(f"kronllm: {message}", file=sys.stderr)
+def _fail(message: str, code: str) -> int:
+    print(f"kronllm: [{code}] {message}", file=sys.stderr)
     return 1

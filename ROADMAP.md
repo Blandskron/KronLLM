@@ -49,8 +49,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
 | T1-11 | Compose en Windows y macOS | — | El [Compose](compose.yaml), con su copia, ya se comprueba en Linux. Falta que arranque a la primera en Windows y macOS, con Ollama en el equipo o una clave de proveedor, y medir allí cuánto tarda | S |
-| T1-15 | Manual ejecutable | T1-11 | La CI ya ejecuta el paso 1 de [integrar](docs/integrar.md) y su ejemplo en Python. `kronllm guide` lo escribe sin el repositorio. Falta: el ejemplo en JavaScript; cada error trae un código que el manual explica | M |
-| T1-16 | Prueba con agentes | T1-15 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
+| T1-16 | Prueba con agentes | T1-11 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
 | T1-17 | Publicar la 0.1 | todas | Imagen firmada, SBOM y ficha de Docker Hub; pendientes P-01, P-03 y P-05 resueltos; autorización del propietario | S |
 
 **«En segundos» se mide, no se promete:** T1-11 mide lo que tarda KronLLM en estar listo y T1-16, lo que tarda el agente.
