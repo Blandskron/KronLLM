@@ -421,6 +421,15 @@ Uno por despliegue. Cuenta por separado dos clases de fallo:
 - **Una sola clave no abre un corte para las demás:** bastaría un esquema imposible para dejar sin servicio a otra organización. Hacen falta fallos de varias claves; si vienen de una, el corte es solo suyo.
 - Un corte **desvía lo siguiente**; no repite lo ya cobrado.
 
+**Hoy** ([código](../routing/breaker.py), [pruebas](../tests/test_breaker.py)), en memoria de cada proceso:
+
+- **Se abre** con 5 fallos seguidos de una clase, contados una vez por petición y destino: los reintentos no los multiplican. Dura 30 segundos; después pasa una sola petición de prueba. Si va bien, se cierra; si falla, otra pausa.
+- **Por destino:** organización, proveedor y modelo. Lo comparten los alias que llevan al mismo.
+- **De una sola clave,** el corte es solo suyo; las demás siguen llegando.
+- **Calidad:** una respuesta sin texto ni llamadas, o con final `failed`. Si se pidió JSON, que no sea un objeto o que le falte un campo de `required`. Del esquema solo se mira eso, y en streaming no se mira.
+- **Si todos los destinos de un alias están cortados,** 503 `provider_paused`, con `retry-after` hasta la próxima prueba. Nada llega al proveedor.
+- **Con varias réplicas** cada una lleva los suyos, hasta T5-02.
+
 ## Costos y presupuestos
 
 Los importes son decimales exactos, nunca coma flotante, y cada uno dice de dónde sale: `reported` (lo dio el proveedor), `calculated` (tokens informados × precio), `estimated` (sin consumo informado) o `unknown` (sin precio). **Desconocido no es cero.** Cada registro guarda la versión del precio usada; cambiar un precio no reescribe el pasado.
