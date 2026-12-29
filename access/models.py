@@ -67,6 +67,9 @@ class ApiKey(OrganizationOwned):
     aliases = models.JSONField("alias permitidos", null=True)
     # Solo destinos «local» (ADR-10): ningún alias la lleva a un proveedor externo.
     local_only = models.BooleanField("solo local", default=False)
+    # T3-04: peticiones por minuto y a la vez. Nulo es sin límite.
+    per_minute = models.PositiveIntegerField("por minuto", null=True)
+    at_once = models.PositiveIntegerField("a la vez", null=True)
     created_at = models.DateTimeField("creada", auto_now_add=True)
     expires_at = models.DateTimeField("caduca", null=True)
     revoked_at = models.DateTimeField("revocada", null=True, editable=False)

@@ -34,6 +34,9 @@ class Route:
     capabilities: Capabilities = UNKNOWN
     priority: int = 1
     weight: int = 1
+    # T3-04: lo que se le puede enviar. ``None`` es sin límite.
+    per_minute: int | None = None
+    at_once: int | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +127,8 @@ class Reader:
                     Capabilities(row.capabilities),
                     row.priority,
                     row.weight,
+                    row.per_minute,
+                    row.at_once,
                 )
             )
         self._opened = opened

@@ -38,6 +38,7 @@ from providers.adapter import Target
 from routing import retry
 from routing.breaker import UNAVAILABLE, Breakers, Health, useful
 from routing.order import order
+from routing.pace import Pace
 from usage.recorder import Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
@@ -125,8 +126,9 @@ class _Gateway:
     recorder: Recorder
     outbound: Outbound
     limits: Limits
-    # Cortes por destino (T3-03), en memoria de este proceso.
+    # Cortes por destino (T3-03), y ritmo por clave y destino (T3-04), en memoria de este proceso.
     breakers: Breakers = field(default_factory=Breakers)
+    pace: Pace = field(default_factory=Pace)
 
     # --- Entrar
 
@@ -212,36 +214,61 @@ class _Gateway:
 
     async def chat(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
-        body = await self._read(request)
-        alias, parsed = chat_completions.parse_request(body)
-        call, losses = parsed.value, parsed.losses
-        note(stream=call.stream)
-        candidates, uncertain = self._find(caller, routes, alias)
-        options, problem = _choose(candidates, call, losses)
-        spent = self._spent(request, caller, options[0].route, "chat")
-        spent.stream = call.stream
-        if problem is not None:
-            raise problem
-        deadline = time.monotonic() + self.limits.total
-        tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
-        if not call.stream:
-            return await _unless_gone(request.receive, self._complete(tries, spent))
-        encoder = chat_completions.StreamEncoder(
-            alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
-        )
+        self._admit(caller)
+        held: list[Tries] = []
+        handed = False
+        try:
+            body = await self._read(request)
+            alias, parsed = chat_completions.parse_request(body)
+            call, losses = parsed.value, parsed.losses
+            note(stream=call.stream)
+            candidates, uncertain = self._find(caller, routes, alias)
+            options, problem = _choose(candidates, call, losses)
+            spent = self._spent(request, caller, options[0].route, "chat")
+            spent.stream = call.stream
+            if problem is not None:
+                raise problem
+            deadline = time.monotonic() + self.limits.total
+            tries = Tries(
+                options, uncertain, caller.key_id, caller.organization_id, deadline=deadline
+            )
+            held.append(tries)
+            if not call.stream:
+                return await _unless_gone(request.receive, self._complete(tries, spent))
+            encoder = chat_completions.StreamEncoder(
+                alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
+            )
 
-        async def relay(scope: Scope, receive: Receive, send: Send) -> None:
-            await self._relay(scope, receive, send, tries, encoder, spent)
+            async def relay(scope: Scope, receive: Receive, send: Send) -> None:
+                try:
+                    await self._relay(scope, receive, send, tries, encoder, spent)
+                finally:
+                    self._done(caller, tries)
 
-        return _Stream(relay)
+            handed = True
+            return _Stream(relay)
+        finally:
+            if not handed:
+                self._done(caller, *held)
 
     async def embed(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
+        self._admit(caller)
+        held: list[Tries] = []
+        try:
+            return await self._embed(request, caller, routes, held)
+        finally:
+            self._done(caller, *held)
+
+    async def _embed(
+        self, request: Request, caller: Caller, routes: Routes, held: list[Tries]
+    ) -> Response:
         alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
         candidates, uncertain = self._find(caller, routes, alias)
         options = _usable([Option(route, Call(()), ()) for route in candidates])
         deadline = time.monotonic() + self.limits.total
         tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
+        held.append(tries)
         spent = self._spent(request, caller, tries.options[0].route, "embeddings")
 
         async def work() -> Response:
@@ -280,14 +307,49 @@ class _Gateway:
         except TimeoutError:
             raise UpstreamFailure(Kind.UNCERTAIN) from None
 
+    def _admit(self, caller: Caller) -> None:
+        """El ritmo de la clave (T3-04): antes de leer el cuerpo."""
+        if (wait := self.pace.admit(caller.key_id, caller.per_minute, caller.at_once)) is not None:
+            text = (
+                "tu clave supera su ritmo o sus peticiones a la vez: espera lo que dice retry-after"
+            )
+            raise ApiError(429, "rate_limited", text, headers=_after(wait))
+
+    def _done(self, caller: Caller, *held: Tries) -> None:
+        """Libera lo que ocupó la petición: su sitio en la clave y en su último destino."""
+        for tries in held:
+            self._free(tries)
+        self.pace.release(caller.key_id, caller.at_once)
+
+    def _free(self, tries: Tries) -> None:
+        if tries.holding is not None:
+            where, at_once = tries.holding
+            self.pace.release(where, at_once)
+            tries.holding = None
+
     def _next(self, tries: Tries, spent: Spent) -> Option:
-        """El destino del intento que empieza, que se cuenta y se anota. Se salta los cortados."""
-        while not self.breakers.closed_for(_where(tries, tries.options[tries.index]), tries.key):
+        """El destino del intento que empieza, que se cuenta y se anota. Se salta los cortados
+        (T3-03) y los que van al límite de su ritmo (T3-04)."""
+        self._free(tries)
+        paused: list[float] = []
+        busy: list[float] = []
+        while True:
+            route = tries.options[tries.index].route
+            where = _where(tries, tries.options[tries.index])
+            if not self.breakers.closed_for(where, tries.key):
+                paused.append(self.breakers.wait(where, tries.key))
+            elif (wait := self.pace.admit(where, route.per_minute, route.at_once)) is not None:
+                busy.append(wait)
+            else:
+                tries.holding = (where, route.at_once)
+                break
             if tries.index + 1 == len(tries.options):
-                wait = min(self.breakers.wait(_where(tries, o), tries.key) for o in tries.options)
+                if busy:
+                    text = "los destinos de ese alias van al límite de su ritmo: espera lo que dice"
+                    text += " retry-after"
+                    raise ApiError(429, "rate_limited", text, headers=_after(min(busy)))
                 text = "el proveedor falla una y otra vez: KronLLM espera antes de volver a probar"
-                headers = {"retry-after": str(max(1, math.ceil(wait)))}
-                raise ApiError(503, "provider_paused", text, headers=headers)
+                raise ApiError(503, "provider_paused", text, headers=_after(min(paused)))
             tries.index += 1
         option = tries.options[tries.index]
         spent.provider, spent.model = option.route.provider, option.route.model
@@ -467,6 +529,8 @@ class Tries:
     key: Hashable = None
     organization: Hashable = None
     index: int = 0
+    # El destino que ocupa ahora, para liberarlo (T3-04).
+    holding: tuple[Hashable, int | None] | None = None
     counted: set[tuple[object, ...]] = field(default_factory=set)
     tally: retry.Tally = field(default_factory=retry.Tally)
     # Como ``_total``: todos los intentos y sus esperas caben en el plazo de la petición.
@@ -499,6 +563,10 @@ def _choose(
     if first is None:
         raise LookupError("un alias sin destinos no llega aquí")
     return [first[0]], first[1]
+
+
+def _after(wait: float) -> dict[str, str]:
+    return {"retry-after": str(max(1, math.ceil(wait)))}
 
 
 def _where(tries: Tries, option: Option) -> tuple[object, ...]:

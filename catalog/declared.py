@@ -99,6 +99,7 @@ def read(path: Path) -> Declaration:
 def _aliases(found: Mapping[str, Any]) -> tuple[Entry, ...]:
     """Con un destino, ``provider`` y ``model``; con varios, ``destinations`` (T3-01)."""
     typed = {*FEATURES, *LIMITS, "destinations", "allow_external", "retry_uncertain"}
+    typed |= {"per_minute", "at_once"}
     entries = _entries(found, "aliases", ALIAS, set(), {"provider", "model"}, typed)
     for entry in entries:
         if "destinations" in entry.typed:
@@ -198,12 +199,15 @@ def _save_alias(organization: Organization, entry: Entry) -> None:
         raise CatalogError(
             "destinations es una lista de destinos, como [{ provider = …, model = … }]"
         )
+    if destinations is None:
+        # Con un destino, lo que no es texto (capacidades, ritmo) es de ese destino.
+        destinations = [{**entry.fields, **typed}]
+    elif typed:
+        known = ", ".join(sorted(typed))
+        raise CatalogError(f"con destinations, {known} va dentro de cada destino")
     save_alias(
         organization,
         entry.name,
-        provider=entry.fields.get("provider"),
-        model=entry.fields.get("model"),
-        capabilities=typed,
         destinations=destinations,
         allow_external=allow_external is True,
         retry_uncertain=retry_uncertain is True,

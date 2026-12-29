@@ -122,6 +122,9 @@ class Destination(OrganizationOwned):
     model = models.CharField("modelo", max_length=200)
     priority = models.PositiveSmallIntegerField("prioridad", default=1)
     weight = models.PositiveSmallIntegerField("peso", default=1)
+    # T3-04: peticiones por minuto y a la vez que se le envían. Nulo es sin límite.
+    per_minute = models.PositiveIntegerField("por minuto", null=True)
+    at_once = models.PositiveIntegerField("a la vez", null=True)
     # Lo que quien administra declaró que admite (``providers.capabilities``). Lo que falta, se
     # desconoce.
     capabilities = models.JSONField("capacidades", default=dict, blank=True)

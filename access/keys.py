@@ -35,6 +35,8 @@ KEY = re.compile(rf"kllm_([0-9a-z]{{{ID_LENGTH}}})_[0-9A-Za-z]{{{SECRET_LENGTH}}
 IDENTIFIER = re.compile(rf"(?:kllm_)?([0-9a-z]{{{ID_LENGTH}}})")
 MAX_NAME = 63
 MAX_LIFETIME = timedelta(days=3650)
+# Más que esto es lo mismo que no limitar.
+MAX_PACE = 100_000
 
 
 def _hash(key: str) -> str:
@@ -55,18 +57,23 @@ def create_key(
     aliases: Collection[str] | None = None,
     lifetime: timedelta | None = None,
     local_only: bool = False,
+    per_minute: int | None = None,
+    at_once: int | None = None,
 ) -> tuple[ApiKey, Secret[str]]:
     """La clave se devuelve una vez y no se puede recuperar.
 
     Sin ``aliases`` vale para todos, también los futuros. Quien llama comprueba que existan; uno que
     no exista no da permiso para nada. El nombre es el de la aplicación y se puede repetir: para
     cambiar de clave sin cortes hacen falta dos a la vez. Con ``local_only``, ningún alias la lleva
-    a un proveedor externo (ADR-10).
+    a un proveedor externo (ADR-10). ``per_minute`` y ``at_once`` limitan su ritmo (T3-04).
     """
     if name != name.strip() or not name.isprintable() or not 0 < len(name) <= MAX_NAME:
         raise AccessError(f"el nombre lleva entre 1 y {MAX_NAME} caracteres visibles")
     if aliases is not None and not aliases:
         raise AccessError("una clave limitada necesita al menos un alias")
+    for limit, text in ((per_minute, "por minuto"), (at_once, "a la vez")):
+        if limit is not None and not 0 < limit <= MAX_PACE:
+            raise AccessError(f"las peticiones {text} van de 1 a {MAX_PACE}")
     if lifetime is not None and not timedelta() < lifetime <= MAX_LIFETIME:
         raise AccessError(f"una clave dura entre 1 y {MAX_LIFETIME.days} días")
     identifier = _random(ID_ALPHABET, ID_LENGTH)
@@ -80,6 +87,8 @@ def create_key(
             hash=_hash(key),
             aliases=None if aliases is None else sorted(set(aliases)),
             local_only=local_only,
+            per_minute=per_minute,
+            at_once=at_once,
             expires_at=None if lifetime is None else timezone.now() + lifetime,
         )
         record(
@@ -89,6 +98,8 @@ def create_key(
             name=name,
             aliases=row.aliases,
             local_only=int(local_only),
+            per_minute=per_minute,
+            at_once=at_once,
             expires_at=None if row.expires_at is None else row.expires_at.isoformat(),
         )
     return row, Secret(key)
@@ -129,6 +140,9 @@ class Caller:
     aliases: frozenset[str] | None
     # Solo proveedores de la red propia (ADR-10).
     local_only: bool = False
+    # T3-04: ``None`` es sin límite.
+    per_minute: int | None = None
+    at_once: int | None = None
 
     def may_use(self, alias: str, boundary: Boundary) -> bool:
         """La única decisión de permiso. Vale igual para usar un alias y para listarlo.
@@ -182,6 +196,8 @@ def load_keys() -> Keys:
                     str(row),
                     None if row.aliases is None else frozenset(row.aliases),
                     row.local_only,
+                    row.per_minute,
+                    row.at_once,
                 ),
             )
             for row in rows

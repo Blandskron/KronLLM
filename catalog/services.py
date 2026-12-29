@@ -135,7 +135,12 @@ def save_provider(
 # Más que esto no ordena mejor: es más fácil equivocarse.
 MOST_PRIORITY = 100
 MOST_WEIGHT = 1000
-DESTINATION_FIELDS = {"provider", "model", "priority", "weight", "capabilities"}
+DESTINATION_FIELDS = {
+    *("provider", "model", "priority", "weight", "capabilities", "per_minute", "at_once")
+}
+# Más que esto es lo mismo que no limitar.
+MOST_PACE = 100_000
+type Key = tuple[object, ...]
 
 
 @dataclass(frozen=True)
@@ -147,9 +152,14 @@ class Wanted:
     priority: int = 1
     weight: int = 1
     capabilities: Mapping[str, bool | int] = field(default_factory=dict)
+    per_minute: int | None = None
+    at_once: int | None = None
 
-    def key(self) -> tuple[str, str, int, int, str]:
-        return (self.provider, self.model, self.priority, self.weight, _sorted(self.capabilities))
+    def key(self) -> Key:
+        return (
+            *(self.provider, self.model, self.priority, self.weight),
+            *(_sorted(self.capabilities), self.per_minute or 0, self.at_once or 0),
+        )
 
 
 def _sorted(capabilities: Mapping[str, bool | int]) -> str:
@@ -212,6 +222,8 @@ def save_alias(
                 priority=item.priority,
                 weight=item.weight,
                 capabilities=dict(item.capabilities),
+                per_minute=item.per_minute,
+                at_once=item.at_once,
             )
             for item in wanted
         )
@@ -257,6 +269,11 @@ def _wanted(
             )
         priority = _count(entry.get("priority", 1), "priority", MOST_PRIORITY, where)
         weight = _count(entry.get("weight", 1), "weight", MOST_WEIGHT, where)
+        paces = [entry.get(name) for name in ("per_minute", "at_once")]
+        per_minute, at_once = (
+            None if value is None else _count(value, name, MOST_PACE, where)
+            for value, name in zip(paces, ("per_minute", "at_once"), strict=True)
+        )
         declared = {k: v for k, v in entry.items() if k in FEATURES or k in LIMITS}
         inner = entry.get("capabilities") or {}
         if not isinstance(inner, Mapping):
@@ -265,7 +282,7 @@ def _wanted(
             known = read_capabilities({**inner, **declared})
         except ValueError as error:
             raise CatalogError(f"{where}{error}") from None
-        wanted.append(Wanted(named, served, priority, weight, known))
+        wanted.append(Wanted(named, served, priority, weight, known, per_minute, at_once))
     if len({(item.provider, item.model) for item in wanted}) < len(wanted):
         raise CatalogError("hay un destino repetido: mismo proveedor y modelo")
     return wanted
@@ -277,9 +294,7 @@ def _count(value: object, name: str, most: int, where: str) -> int:
     return value
 
 
-def _published(
-    organization: Organization, alias: Alias
-) -> tuple[list[tuple[str, str, int, int, str]], bool, bool] | None:
+def _published(organization: Organization, alias: Alias) -> tuple[list[Key], bool, bool] | None:
     """Lo que dice la revisión en uso, para comparar con lo pedido."""
     revisions = Revision.objects.in_organization(organization)
     revision = revisions.filter(alias=alias, number=alias.revision).first()
@@ -288,17 +303,26 @@ def _published(
     destinations = Destination.objects.in_organization(organization)
     rows = destinations.filter(revision=revision).select_related("provider")
     keys = sorted(
-        (row.provider.name, row.model, row.priority, row.weight, _sorted(row.capabilities))
+        Wanted(
+            row.provider.name,
+            row.model,
+            row.priority,
+            row.weight,
+            row.capabilities,
+            row.per_minute,
+            row.at_once,
+        ).key()
         for row in rows
     )
     return keys, revision.allow_external, revision.retry_uncertain
 
 
 def _said(
-    wanted: list[Wanted], before: tuple[list[tuple[str, str, int, int, str]], bool, bool] | None
+    wanted: list[Wanted], before: tuple[list[Key], bool, bool] | None
 ) -> dict[str, str | list[str]]:
     """Para el registro: el destino, si es uno; si son varios, cada uno en una línea."""
-    if len(wanted) == 1 and wanted[0].priority == wanted[0].weight == 1:
+    plain = all(item.per_minute is None and item.at_once is None for item in wanted)
+    if len(wanted) == 1 and wanted[0].priority == wanted[0].weight == 1 and plain:
         (only,) = wanted
         details: dict[str, str | list[str]] = {"provider": only.provider, "model": only.model}
         if only.capabilities or (before and any(key[4] for key in before[0])):
@@ -307,6 +331,8 @@ def _said(
     lines = [
         f"{item.provider}/{item.model} priority={item.priority} weight={item.weight}"
         + (f" {_sorted(item.capabilities)}" if item.capabilities else "")
+        + (f" per_minute={item.per_minute}" if item.per_minute else "")
+        + (f" at_once={item.at_once}" if item.at_once else "")
         for item in wanted
     ]
     return {"destinations": lines}
