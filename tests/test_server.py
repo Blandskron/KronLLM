@@ -121,6 +121,27 @@ def test_what_is_listed_is_what_can_be_used(
     assert len(upstream.requests) == 1
 
 
+def test_a_local_key_never_reaches_an_external_provider(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T2-01: ni para usarlo ni para listarlo, aunque la clave valga para todos los alias."""
+    save_provider(mine, "casa", "ollama", base_url=f"{upstream.url}/v1", boundary="local")
+    client = serve(local_only=True)
+    upstream.always(chat())
+
+    assert [model["id"] for model in client.send("GET", "/v1/models").json()["data"]] == ["local"]
+    assert client.ask("local").status == 200
+    refused = [client.ask("asistente"), client.send("GET", "/v1/models/asistente")]
+    assert {answer.status for answer in refused} == {404}
+    assert len(upstream.requests) == 1
+    # Si quien administra cambia la frontera, deja de llegar en 5 segundos como mucho.
+    save_provider(mine, "casa", "ollama", base_url=f"{upstream.url}/v1")
+    deadline = time.monotonic() + 10
+    while client.ask("local").status != 404:
+        assert time.monotonic() < deadline
+        time.sleep(0.2)
+
+
 def test_another_organization_is_out_of_reach(
     serve: Serve, mine: Organization, upstream: Upstream
 ) -> None:

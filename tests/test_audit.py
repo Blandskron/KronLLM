@@ -61,7 +61,7 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
 
     [created, sealed] = new(save())
     assert (created.action, created.target) == ("provider.create", "propio")
-    assert created.details == {"kind": "openai-compatible", "base_url": URL}
+    assert created.details == {"kind": "openai-compatible", "base_url": URL, "boundary": "external"}
     assert (sealed.action, sealed.target) == ("credential.set", "propio")
     assert {created.organization_id, sealed.organization_id} == {mine.pk}
     # Repetir ``apply`` no cambia nada y tampoco deja rastro.
@@ -69,6 +69,9 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
     assert told(save(credential=Secret("otra"))) == [("credential.set", "propio", {})]
     moved = told(save(base_url=f"{URL}/otra"))
     assert [action for action, *_ in moved] == ["provider.update", "credential.set"]
+    # T2-01: cambiar la frontera también es un cambio, sin tocar la credencial.
+    [(action, _, details)] = told(save(base_url=f"{URL}/otra", boundary="local"))
+    assert (action, details["boundary"]) == ("provider.update", "local")
 
     def alias(model: str) -> Callable[[], object]:
         return lambda: save_alias(mine, "nuevo", provider="propio", model=model)
@@ -90,6 +93,7 @@ def test_keys(mine: Organization) -> None:
     identifier = keys[0].rpartition("_")[0]
     assert (created.action, created.target) == ("api_key.create", identifier)
     assert (created.details["name"], created.details["aliases"]) == ("app", ["local"])
+    assert created.details["local_only"] == 0
     assert created.details["expires_at"] > created.created_at.isoformat()
     assert keys[0] not in str(vars(created))
 

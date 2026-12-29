@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Frontera de datos: cada proveedor es `local` o `external` (`boundary` en `kronllm.toml`; sin decirlo, `external`), y `kronllm keys create --local` hace una clave que no llega a un proveedor externo por ningún alias, ni lo ve en `/v1/models`. Hay que ejecutar `kronllm migrate`.
 - Cada fallo de una orden escribe `kronllm: [código] mensaje`, con un código estable que el [manual](docs/integrar.md#errores-de-las-órdenes) explica. Es incompatible para quien leyera el mensaje justo después de `kronllm: `.
 - El manual tiene también un ejemplo en JavaScript, y la CI ejecuta los dos, el de Python y el de JavaScript, con los SDK oficiales.
 - `kronllm guide` escribe el manual de integración, y `kronllm guide --compose` su `compose.yaml` con la imagen de esa versión, sin el repositorio ni configuración. Van dentro del paquete, copiados al construirlo.

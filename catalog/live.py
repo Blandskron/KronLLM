@@ -6,6 +6,7 @@ from uuid import UUID
 
 from catalog.models import Alias, Provider
 from catalog.services import cipher, place
+from core.boundary import Boundary
 from core.cipher import CannotOpen, Cipher, Place, UnknownKey
 from core.master_key import MasterKeyError
 from core.secret import Secret
@@ -20,6 +21,8 @@ class Route:
     # Su nombre y el del modelo allí. Para anotar a quién se pidió.
     provider: str
     model: str
+    # Si lo enviado sale de la red propia (ADR-10).
+    boundary: Boundary
     adapter: Adapter
     # ``None`` si su credencial no se puede abrir. Las demás rutas siguen funcionando.
     target: Target | None
@@ -87,6 +90,7 @@ class Reader:
                 int(row.created_at.timestamp()),
                 provider.name,
                 row.model,
+                Boundary(provider.boundary),
                 profile.adapter,
                 Target(provider.base_url, row.model, credential) if usable else None,
             )

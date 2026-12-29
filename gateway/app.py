@@ -154,8 +154,8 @@ class _Gateway:
         return as_object(loads(bytes(body), "body", unique=True), "body")
 
     def _find(self, caller: Caller, routes: Routes, alias: str) -> Route:
-        route = routes.find(caller.organization_id, alias) if caller.may_use(alias) else None
-        if route is None:
+        route = routes.find(caller.organization_id, alias)
+        if route is None or not caller.may_use(alias, route.boundary):
             # Lo mismo si no existe que si no se puede usar. Y sin repetirlo: pudo ser una clave.
             text = "ese modelo no existe o tu clave no puede usarlo: mira /v1/models"
             raise ApiError(404, "model_not_found", text, "model")
@@ -185,7 +185,8 @@ class _Gateway:
 
     async def models(self, request: Request) -> Response:
         caller, routes = await self._enter(request)
-        known = [_model(r) for r in routes.of(caller.organization_id) if caller.may_use(r.alias)]
+        mine = routes.of(caller.organization_id)
+        known = [_model(r) for r in mine if caller.may_use(r.alias, r.boundary)]
         return _json({"object": "list", "data": list[Json](known)})
 
     async def model(self, request: Request) -> Response:

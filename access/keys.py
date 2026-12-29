@@ -22,6 +22,7 @@ from django.utils import timezone
 from access.models import ApiKey
 from access.services import AccessError
 from audit.services import record
+from core.boundary import Boundary
 from core.secret import Secret
 from tenancy.models import Organization
 from tenancy.services import default_project
@@ -53,12 +54,14 @@ def create_key(
     *,
     aliases: Collection[str] | None = None,
     lifetime: timedelta | None = None,
+    local_only: bool = False,
 ) -> tuple[ApiKey, Secret[str]]:
     """La clave se devuelve una vez y no se puede recuperar.
 
     Sin ``aliases`` vale para todos, también los futuros. Quien llama comprueba que existan; uno que
     no exista no da permiso para nada. El nombre es el de la aplicación y se puede repetir: para
-    cambiar de clave sin cortes hacen falta dos a la vez.
+    cambiar de clave sin cortes hacen falta dos a la vez. Con ``local_only``, ningún alias la lleva
+    a un proveedor externo (ADR-10).
     """
     if name != name.strip() or not name.isprintable() or not 0 < len(name) <= MAX_NAME:
         raise AccessError(f"el nombre lleva entre 1 y {MAX_NAME} caracteres visibles")
@@ -76,6 +79,7 @@ def create_key(
             identifier=identifier,
             hash=_hash(key),
             aliases=None if aliases is None else sorted(set(aliases)),
+            local_only=local_only,
             expires_at=None if lifetime is None else timezone.now() + lifetime,
         )
         record(
@@ -84,6 +88,7 @@ def create_key(
             organization_id=organization.pk,
             name=name,
             aliases=row.aliases,
+            local_only=int(local_only),
             expires_at=None if row.expires_at is None else row.expires_at.isoformat(),
         )
     return row, Secret(key)
@@ -122,9 +127,16 @@ class Caller:
     key: str
     # ``None`` es todos.
     aliases: frozenset[str] | None
+    # Solo proveedores de la red propia (ADR-10).
+    local_only: bool = False
 
-    def may_use(self, alias: str) -> bool:
-        """La única decisión de permiso. Vale igual para usar un alias y para listarlo."""
+    def may_use(self, alias: str, boundary: Boundary) -> bool:
+        """La única decisión de permiso. Vale igual para usar un alias y para listarlo.
+
+        ``boundary`` es la del destino de ese alias, y se mira en cada uno (A-08, A-11).
+        """
+        if self.local_only and boundary != Boundary.LOCAL:
+            return False
         return self.aliases is None or alias in self.aliases
 
 
@@ -169,6 +181,7 @@ def load_keys() -> Keys:
                     row.project_id,
                     str(row),
                     None if row.aliases is None else frozenset(row.aliases),
+                    row.local_only,
                 ),
             )
             for row in rows
