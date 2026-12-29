@@ -2,7 +2,7 @@ import uuid
 from typing import ClassVar
 
 from django.db import models
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Upper
 
 from core.boundary import Boundary
 from tenancy.models import OrganizationOwned
@@ -144,3 +144,41 @@ class Destination(OrganizationOwned):
 
     def __str__(self) -> str:
         return self.model
+
+
+class PriceVersion(OrganizationOwned):
+    """Lo que cobra un proveedor por un modelo desde una fecha (T4-04). Nunca se cambia: se añade
+    otra. Los importes son enteros, en milmillonésimas por millón de tokens, para sumar exacto en
+    SQLite y en PostgreSQL.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Por nombre, como en el consumo: el registro guarda los de entonces.
+    provider = models.CharField("proveedor", max_length=63)
+    model = models.CharField("modelo", max_length=200)
+    currency = models.CharField("moneda", max_length=3)
+    input = models.PositiveBigIntegerField("entrada")
+    output = models.PositiveBigIntegerField("salida")
+    # Nulo: no se sabe. Si hubo tokens de caché, el costo es desconocido, no cero.
+    cache_read = models.PositiveBigIntegerField("leídos de caché", null=True)
+    cache_write = models.PositiveBigIntegerField("escritos en caché", null=True)
+    # De dónde sale: la página del proveedor o el contrato. Obligatorio.
+    source = models.CharField("origen", max_length=500)
+    since = models.DateTimeField("vigente desde")
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "precio"
+        verbose_name_plural = "precios"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["organization", "provider", "model", "since"], name="price_unique_since"
+            ),
+            # Sin expresiones regulares: SQLite no las trae y la copia comprueba la base sin Django.
+            models.CheckConstraint(
+                condition=models.Q(currency=Upper("currency")), name="price_currency_upper"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.provider} {self.model} {self.since:%Y-%m-%d}"

@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Precios con versión: `[[prices]]` en `kronllm.toml`, con origen y fecha, y `kronllm prices` para verlos. Cada petición guarda el precio que valía y su costo; `kronllm usage` suma el costo por moneda y cuenta las peticiones sin precio, que no se dan por gratis. Hay que ejecutar `kronllm migrate`.
 - Roles y permisos: `admin`, `developer` y `viewer` por organización, con una sola decisión que deniega por defecto. `kronllm members list`, `grant` y `revoke`; nadie concede lo que no tiene. Hay que ejecutar `kronllm migrate`.
 - Peticiones repetidas: con la cabecera `Idempotency-Key`, de varias iguales solo una llega al proveedor y las demás reciben su respuesta, con `idempotent-replayed: true`. La misma cabecera con otro cuerpo es 422 `idempotency_key_reused`.
 - Ritmo y concurrencia: `kronllm keys create --per-minute N --at-once N` limita una clave, y `per_minute` y `at_once` limitan un destino de un alias en `kronllm.toml`. Pasarse da 429 `rate_limited` con `retry-after`; un destino al límite cede el paso al siguiente. Hay que ejecutar `kronllm migrate`.

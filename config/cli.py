@@ -236,6 +236,22 @@ def _revoke_key(identifier: str) -> None:
     print(f"Clave revocada: {row} ({row.name}).")
 
 
+def _prices() -> None:
+    from catalog.prices import prices, shown
+    from tenancy.services import default_organization
+
+    rows = prices(default_organization())
+    for row in rows:
+        amounts = " ".join(
+            f"{name}={shown(getattr(row, name))}"
+            for name in ("input", "output", "cache_read", "cache_write")
+        )
+        print(f"{row.provider} {row.model}  desde {row.since:%Y-%m-%d}  {row.currency}  {amounts}")
+        print(f"    {row.source}")
+    if not rows:
+        print("Sin precios: el costo es desconocido. Se declaran en [[prices]].", file=sys.stderr)
+
+
 def _members(action: str, email: str, role: str) -> None:
     from access.members import TERMINAL, grant, members, revoke
     from tenancy.services import default_organization
@@ -313,15 +329,19 @@ def _usage(days: int, by: str, *, each: bool, as_json: bool) -> None:
         print("No hay peticiones en esos días.", file=sys.stderr)
         return
     width = max(len(by), *(len(total.name) for total in found))
-    titles = ("peticiones", "fallidas", "entrada", "salida", "sin dato", "media ms")
-    print(f"{by:<{width}}" + "".join(f"{title:>13}" for title in titles))
+    titles = ("peticiones", "fallidas", "entrada", "salida", "sin dato", "media ms", "sin precio")
+    print(f"{by:<{width}}" + "".join(f"{title:>13}" for title in titles) + f"{'costo':>13}")
     for total in found:
         tokens = (total.input_tokens, total.output_tokens, total.unknown)
-        numbers = (total.requests, total.failed, *tokens, total.average_ms)
-        print(f"{total.name:<{width}}" + "".join(f"{number:>13}" for number in numbers))
+        numbers = (total.requests, total.failed, *tokens, total.average_ms, total.unpriced)
+        spent = ", ".join(f"{amount} {currency}" for currency, amount in total.costs.items())
+        line = f"{total.name:<{width}}" + "".join(f"{number:>13}" for number in numbers)
+        print(f"{line}{spent or '-':>13}")
 
 
 def _request(row: RequestRecord) -> dict[str, object]:
+    from catalog.prices import shown
+
     names = ("kind", "alias", "provider", "model", "stream", "attempts", "status", "code")
     tokens = ("input", "cache_read", "cache_write", "output", "reasoning")
     return {
@@ -332,6 +352,9 @@ def _request(row: RequestRecord) -> dict[str, object]:
         "duration_ms": row.duration_ms,
         "first_ms": row.first_ms,
         **{f"{name}_tokens": getattr(row, f"{name}_tokens") for name in tokens},
+        "cost": None if row.cost is None else shown(row.cost),
+        "currency": row.price.currency if row.price is not None else None,
+        "cost_source": row.cost_source,
     }
 
 
@@ -474,6 +497,7 @@ def _parser() -> argparse.ArgumentParser:
     use = step("use", "Vuelve a una revisión anterior, o a otra: las aplicaciones no se enteran.")
     use.add_argument("name", metavar="alias")
     use.add_argument("revision", type=int, metavar="revisión")
+    order("prices", "Precios por millón de tokens, con su origen y desde cuándo valen.")
     people = order("members", "Roles de las cuentas en la organización: admin, developer o viewer.")
     tasks = people.add_subparsers(dest="action", metavar="acción", required=True)
 
@@ -532,6 +556,8 @@ def _run(options: argparse.Namespace) -> int:
                     _list_keys()
                 case "revoke":
                     _revoke_key(options.identifier)
+        case "prices":
+            _prices()
         case "members":
             _members(options.action, getattr(options, "email", ""), getattr(options, "role", ""))
         case "alias":

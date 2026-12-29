@@ -12,7 +12,10 @@ from uuid import UUID
 from django.db import InterfaceError, OperationalError, close_old_connections, connections
 
 from access.keys import Caller
+from catalog.models import PriceVersion
+from catalog.prices import in_force
 from protocol.model import Usage
+from usage.cost import cost
 from usage.models import RequestRecord
 
 log = logging.getLogger("kronllm.usage")
@@ -82,7 +85,45 @@ def _row(spent: Spent, ended: Ended) -> RequestRecord:
     )
 
 
+def priced(rows: Sequence[RequestRecord]) -> None:
+    """El costo de cada una con el precio que valía al empezar (T4-04)."""
+    sent = [row for row in rows if row.attempts != 0]
+    for row in rows:
+        if row.attempts == 0:
+            # No llegó a ningún proveedor: nadie lo cobra.
+            row.cost, row.cost_source = 0, "calculated"
+    if not sent:
+        return
+    found = PriceVersion.objects.across_organizations().filter(
+        organization_id__in={row.organization_id for row in sent},
+        provider__in={row.provider for row in sent},
+        model__in={row.model for row in sent},
+    )
+    versions: dict[tuple[object, str, str], list[PriceVersion]] = {}
+    for item in found:
+        key = (item.organization_id, item.provider, item.model)
+        versions.setdefault(key, []).append(item)
+    for row in sent:
+        version = in_force(
+            versions.get((row.organization_id, row.provider, row.model), []), row.started_at
+        )
+        if version is None:
+            continue
+        row.price = version
+        row.cost = cost(
+            version,
+            row.kind,
+            input=row.input_tokens,
+            cache_read=row.cache_read_tokens,
+            cache_write=row.cache_write_tokens,
+            output=row.output_tokens,
+        )
+        if row.cost is not None:
+            row.cost_source = "calculated"
+
+
 def store(rows: Sequence[RequestRecord]) -> None:
+    priced(rows)
     # Si un corte deja la duda de si se guardó, repetirlo no la cuenta dos veces.
     RequestRecord.objects.across_organizations().bulk_create(rows, ignore_conflicts=True)
 

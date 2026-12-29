@@ -468,6 +468,26 @@ Con `Idempotency-Key` ([código](../gateway/idempotency.py), [pruebas](../tests/
 
 Los importes son decimales exactos, nunca coma flotante, y cada uno dice de dónde sale: `reported` (lo dio el proveedor), `calculated` (tokens informados × precio), `estimated` (sin consumo informado) o `unknown` (sin precio). **Desconocido no es cero.** Cada registro guarda la versión del precio usada; cambiar un precio no reescribe el pasado.
 
+**Precios** ([código](../catalog/prices.py), [pruebas](../tests/test_prices.py)): se declaran en `kronllm.toml`, uno por modelo y fecha, y `kronllm prices` los enseña.
+
+```toml
+[[prices]]
+provider = "nube"            # el nombre del proveedor en este archivo
+model = "llama-3.3-70b"
+currency = "USD"
+input = "0.59"               # por millón de tokens, entre comillas: exacto
+output = "0.79"
+cache_read = "0.30"          # opcionales
+source = "https://…"         # de dónde sale: su página o el contrato
+since = 2026-12-01           # desde cuándo vale; una fecha es en UTC
+```
+
+- **No se cambian:** otro importe con la misma fecha se rechaza; un precio nuevo es otra versión con otra fecha. Repetir `apply` no añade nada.
+- **Cada petición guarda el precio que valía al empezar** y lo que costó con él. Un precio nuevo, aunque tenga una fecha pasada, no reescribe lo guardado.
+- **Desconocido no es cero:** sin precio para ese proveedor y modelo, sin tokens informados, o con tokens de caché sin su precio, el costo queda `unknown`. Lo que no llegó a ningún proveedor cuesta 0. Si el proveedor no informa la caché, toda la entrada va a precio de entrada.
+- **Exacto en SQLite y PostgreSQL:** precios y costos se guardan como enteros en milmillonésimas de la moneda, redondeando hacia arriba. `kronllm usage` suma por moneda y cuenta las peticiones sin precio; `--each` da el costo de cada una.
+- **Hoy** solo `calculated` y `unknown`. `reported` y `estimated` llegan con los presupuestos (T4-05).
+
 1. **Reservar** antes de enviar: entrada estimada más salida máxima, en una sentencia atómica por cada nivel con presupuesto.
 2. **Liquidar** al terminar, con el consumo real.
 3. Una reserva abandonada caduca y se liquida como `estimated`.
@@ -544,7 +564,7 @@ Cada petición de chat o embeddings que llega a un alias deja una fila: alias, c
 
 | Orden | Enseña |
 |---|---|
-| `kronllm usage` | Peticiones, fallidas, tokens y tiempo medio por alias, de 30 días |
+| `kronllm usage` | Peticiones, fallidas, tokens, tiempo medio, peticiones sin precio y costo por moneda, por alias, de 30 días |
 | `kronllm usage --by key`, `--by provider` | Lo mismo por clave, o por proveedor y modelo |
 | `kronllm usage --days 7 --json` | Otro plazo, y para un programa |
 | `kronllm usage --each` | Cada petición, una por línea en JSON, con el `request_id` de su respuesta |

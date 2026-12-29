@@ -4,6 +4,7 @@ from typing import ClassVar
 from django.db import models
 
 from access.models import ApiKey
+from catalog.models import PriceVersion
 from tenancy.models import OrganizationOwned, Project
 
 
@@ -38,6 +39,18 @@ class RequestRecord(OrganizationOwned):
     cache_write_tokens = models.PositiveBigIntegerField("escritos en caché", null=True)
     output_tokens = models.PositiveBigIntegerField("salida", null=True)
     reasoning_tokens = models.PositiveBigIntegerField("razonamiento", null=True)
+    # T4-04: el precio que valía al empezar, y lo que costó con él, en milmillonésimas de su
+    # moneda. Cambiar un precio no reescribe el pasado. Sin precio o sin tokens, nulo: no es cero.
+    price = models.ForeignKey(
+        PriceVersion, on_delete=models.PROTECT, related_name="requests", null=True
+    )
+    cost = models.BigIntegerField("costo", null=True)
+    cost_source = models.CharField(
+        "origen del costo",
+        max_length=16,
+        default="unknown",
+        choices=[("calculated", "calculado"), ("unknown", "desconocido")],
+    )
 
     class Meta:
         verbose_name = "petición"

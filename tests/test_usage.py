@@ -338,8 +338,8 @@ def test_the_order(order: Order, some: Organization) -> None:
     titles, *lines = output.splitlines()
     assert titles.split()[:3] == ["alias", "peticiones", "fallidas"]
     assert [line.split() for line in lines] == [
-        ["asistente", "2", "1", "10", "4", "1", "150"],
-        ["local", "1", "0", "1", "1", "0", "5"],
+        ["asistente", "2", "1", "10", "4", "1", "150", "0", "-"],
+        ["local", "1", "0", "1", "1", "0", "5", "0", "-"],
     ]
     assert len({len(line) for line in (titles, *lines)}) == 1
 
