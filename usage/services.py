@@ -24,12 +24,14 @@ class By(StrEnum):
     ALIAS = "alias"
     KEY = "key"
     PROVIDER = "provider"
+    PROJECT = "project"
 
 
 GROUPS: dict[By, F | Concat] = {
     By.ALIAS: F("alias"),
     By.KEY: Concat(Value("kllm_"), F("api_key__identifier")),
     By.PROVIDER: Concat(F("provider"), Value(" "), F("model")),
+    By.PROJECT: F("project__slug"),
 }
 
 

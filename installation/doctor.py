@@ -19,6 +19,7 @@ from core.master_key import MasterKeyError, MasterKeyMissing
 from installation.report import Check, Status, broken_key
 from installation.services import is_migrated, may_create_key
 from providers.profiles import PROFILES, is_listed
+from tenancy.models import Organization
 from tenancy.services import default_organization
 
 APPLY = "ejecuta «kronllm apply»"
@@ -32,10 +33,10 @@ FIXES = {
 }
 
 
-def examine() -> list[Check]:
+def examine(organization: Organization | None = None) -> list[Check]:
     checks: list[Check] = []
     try:
-        checks.extend(_examine())
+        checks.extend(_examine(organization))
     except DatabaseError:
         # Sin el mensaje original: puede llevar el servidor y el usuario de la base.
         where = "KRONLLM_DATABASE_URL" if settings.KRONLLM.postgresql else "KRONLLM_DATA_DIR"
@@ -44,7 +45,7 @@ def examine() -> list[Check]:
     return checks
 
 
-def _examine() -> Iterator[Check]:
+def _examine(chosen: Organization | None) -> Iterator[Check]:
     if not is_migrated():
         detail, fix = "no está al día", "ejecuta «kronllm migrate»"
         yield Check("database", Status.ERROR, "not_migrated", detail, fix)
@@ -53,8 +54,9 @@ def _examine() -> Iterator[Check]:
     key = _master_key()
     yield key
     if key.status == Status.OK:
-        yield from _catalog()
-        yield _keys()
+        organization = chosen or default_organization()
+        yield from _catalog(organization)
+        yield _keys(organization)
 
 
 def _master_key() -> Check:
@@ -70,8 +72,7 @@ def _master_key() -> Check:
     return Check("master_key", Status.OK, "ok", "se puede leer")
 
 
-def _catalog() -> Iterator[Check]:
-    organization = default_organization()
+def _catalog(organization: Organization) -> Iterator[Check]:
     answers: dict[str, Connection] = {}
     for provider in Provider.objects.in_organization(organization).order_by("name"):
         name = provider.name
@@ -125,8 +126,8 @@ def _destination(alias: Alias, destination: Destination, answer: Connection | No
     return None
 
 
-def _keys() -> Check:
-    rows: list[ApiKey] = list(list_keys(default_organization()))
+def _keys(organization: Organization) -> Check:
+    rows: list[ApiKey] = list(list_keys(organization))
     alive = sum(row.state == "activa" for row in rows)
     if alive:
         return Check("key", Status.OK, "ok", f"claves activas: {alive}")
