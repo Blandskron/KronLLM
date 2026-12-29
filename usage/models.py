@@ -49,7 +49,11 @@ class RequestRecord(OrganizationOwned):
         "origen del costo",
         max_length=16,
         default="unknown",
-        choices=[("calculated", "calculado"), ("unknown", "desconocido")],
+        choices=[
+            ("calculated", "calculado"),
+            ("estimated", "estimado"),
+            ("unknown", "desconocido"),
+        ],
     )
 
     class Meta:
@@ -63,3 +67,54 @@ class RequestRecord(OrganizationOwned):
 
     def __str__(self) -> str:
         return self.id.hex
+
+
+class Budget(OrganizationOwned):
+    """Lo que se puede gastar en un mes, de la organización, de un proyecto o de una clave (T4-05).
+
+    Importes en milmillonésimas de ``currency``, enteros: la comparación es exacta en los dos
+    motores. ``reserved`` es lo apartado por peticiones en curso.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # «organization», «project:<id>» o «key:<id>». Uno por nivel y moneda.
+    scope = models.CharField("nivel", max_length=64)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, null=True, related_name="+")
+    api_key = models.ForeignKey(ApiKey, on_delete=models.CASCADE, null=True, related_name="+")
+    currency = models.CharField("moneda", max_length=3)
+    limit = models.BigIntegerField("límite")
+    # El primer día del mes que se está contando, en UTC.
+    period_start = models.DateField("desde")
+    spent = models.BigIntegerField("gastado", default=0)
+    reserved = models.BigIntegerField("reservado", default=0)
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "presupuesto"
+        verbose_name_plural = "presupuestos"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["organization", "scope", "currency"], name="budget_one_per_scope"
+            ),
+            models.CheckConstraint(condition=models.Q(limit__gte=0), name="budget_limit"),
+        ]
+
+    def __str__(self) -> str:
+        return self.scope
+
+
+class Reservation(OrganizationOwned):
+    """Lo apartado de un presupuesto para una petición en curso. Se liquida al guardarla."""
+
+    id = models.BigAutoField(primary_key=True)
+    budget = models.ForeignKey(Budget, on_delete=models.CASCADE, related_name="reservations")
+    request_id = models.UUIDField("petición", db_index=True)
+    amount = models.BigIntegerField("importe")
+    expires_at = models.DateTimeField("caduca", db_index=True)
+
+    class Meta:
+        verbose_name = "reserva"
+        verbose_name_plural = "reservas"
+
+    def __str__(self) -> str:
+        return str(self.request_id)

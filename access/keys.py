@@ -117,6 +117,15 @@ def list_keys(organization: Organization) -> QuerySet[ApiKey]:
     )
 
 
+def find_key(organization: Organization, text: str) -> ApiKey:
+    """Con su identificador o con la clave entera, como al revocarla."""
+    match = IDENTIFIER.fullmatch(text) or KEY.fullmatch(text)
+    rows = ApiKey.objects.in_organization(organization)
+    if match is None or (row := rows.filter(identifier=match[1]).first()) is None:
+        raise AccessError("no hay ninguna clave con ese identificador: míralos con «keys list»")
+    return row
+
+
 def revoke_key(organization: Organization, text: str) -> ApiKey:
     """Con su identificador o con la clave entera, que es lo que se tiene cuando se filtra una."""
     match = IDENTIFIER.fullmatch(text) or KEY.fullmatch(text)

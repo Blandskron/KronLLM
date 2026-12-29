@@ -503,11 +503,24 @@ since = 2026-12-01           # desde cuándo vale; una fecha es en UTC
 - **Cada petición guarda el precio que valía al empezar** y lo que costó con él. Un precio nuevo, aunque tenga una fecha pasada, no reescribe lo guardado.
 - **Desconocido no es cero:** sin precio para ese proveedor y modelo, sin tokens informados, o con tokens de caché sin su precio, el costo queda `unknown`. Lo que no llegó a ningún proveedor cuesta 0. Si el proveedor no informa la caché, toda la entrada va a precio de entrada.
 - **Exacto en SQLite y PostgreSQL:** precios y costos se guardan como enteros en milmillonésimas de la moneda, redondeando hacia arriba. `kronllm usage` suma por moneda y cuenta las peticiones sin precio; `--each` da el costo de cada una.
-- **Hoy** solo `calculated` y `unknown`. `reported` y `estimated` llegan con los presupuestos (T4-05).
+- **Hoy** `calculated`, `estimated` y `unknown`. `reported` llegará cuando un proveedor dé el importe.
 
-1. **Reservar** antes de enviar: entrada estimada más salida máxima, en una sentencia atómica por cada nivel con presupuesto.
-2. **Liquidar** al terminar, con el consumo real.
-3. Una reserva abandonada caduca y se liquida como `estimated`.
+**Presupuestos** ([código](../usage/budgets.py), [pruebas](../tests/test_budgets.py)): un límite al mes, en una moneda, para la organización, un proyecto o una clave.
+
+| Orden | Hace |
+|---|---|
+| `kronllm budgets set 50 USD` | Pone o cambia el de la organización. Con `--project web` o `--key kllm_…`, el de ese proyecto o esa clave |
+| `kronllm budgets list` | Cada uno con lo gastado y lo reservado este mes |
+| `kronllm budgets remove USD` | Lo quita; también con `--project` o `--key` |
+
+1. **Reservar** antes de enviar: el mayor costo posible entre los destinos del alias, con la entrada estimada (4 bytes por token) y la salida máxima: `max_tokens`, el `max_output_tokens` declarado o, sin ninguno, 4096. Una sentencia condicional por nivel, todas en una transacción: si un nivel no llega, ninguno queda reservado y la respuesta es 429 `budget_exceeded`, sin llegar al proveedor.
+2. **Liquidar** al guardar la petición, con su costo real. Si no se sabe, con lo reservado, como `estimated`.
+3. Una reserva abandonada caduca a los 15 minutos y se liquida como `estimated` en la siguiente reserva.
+
+- **Sin precio no se acota:** con presupuesto, un destino sin precio en esa moneda no se usa. Si no queda ninguno, 503 `budget_unpriced`.
+- **Exactos en los dos motores:** importes enteros y una sentencia que solo suma si cabe. La prueba lanza 30 reservas a la vez contra un límite de 10.
+- **El mes** es el natural, en UTC: el primero de cada mes se empieza de cero.
+- **El costo real puede pasar de lo reservado,** por reintentos o por una salida sin límite. Se liquida el real, y la siguiente petición ya no cabe.
 
 ## Dominio
 

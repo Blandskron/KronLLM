@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Presupuestos mensuales con reserva previa: `kronllm budgets set 50 USD`, también por proyecto (`--project`) o por clave (`--key`). Antes de enviar se aparta el mayor costo posible; si no cabe, 429 `budget_exceeded`. Al guardar la petición se liquida el costo real. Hay que ejecutar `kronllm migrate`.
 - Varias organizaciones y proyectos: `kronllm orgs create`, `kronllm projects create`, `--org` antes de cualquier orden, `keys create --project` y `usage --by project`. Una prueba de cruce comprueba que ninguna ruta ni listado enseña lo de otra organización.
 - Precios con versión: `[[prices]]` en `kronllm.toml`, con origen y fecha, y `kronllm prices` para verlos. Cada petición guarda el precio que valía y su costo; `kronllm usage` suma el costo por moneda y cuenta las peticiones sin precio, que no se dan por gratis. Hay que ejecutar `kronllm migrate`.
 - Roles y permisos: `admin`, `developer` y `viewer` por organización, con una sola decisión que deniega por defecto. `kronllm members list`, `grant` y `revoke`; nadie concede lo que no tiene. Hay que ejecutar `kronllm migrate`.

@@ -9,10 +9,20 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Hashable, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Hashable,
+    Sequence,
+)
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -22,7 +32,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from access.keys import Caller
 from catalog.live import Route, Routes
-from core.logs import note
+from core.logs import facts, note
 from core.net import Outbound, Timeouts
 from gateway import attempt, chat_completions, embeddings
 from gateway.attempt import CannotExpress
@@ -36,10 +46,12 @@ from protocol.model import Call, Effect, Loss, Refusal, Stop, ToolCall
 from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
 from providers import capabilities
 from providers.adapter import Target
+from providers.capabilities import estimate
 from routing import retry
 from routing.breaker import UNAVAILABLE, Breakers, Health, useful
 from routing.order import order
 from routing.pace import Pace
+from usage.budgets import DEFAULT_OUTPUT, Budgets, close_connection, most, reserve_in_thread
 from usage.recorder import Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
@@ -99,6 +111,10 @@ def _dropped(losses: tuple[Loss, ...]) -> dict[str, str]:
     return {"x-kronllm-dropped-params": plain}
 
 
+# Donde ``_enter`` deja los presupuestos de la instantánea (T4-05).
+BUDGETS = "kronllm.budgets"
+
+
 def _json(body: Object, headers: dict[str, str] | None = None) -> Response:
     return Response(wire(body), 200, headers, "application/json")
 
@@ -132,6 +148,16 @@ class _Gateway:
     pace: Pace = field(default_factory=Pace)
     # Respuestas por ``Idempotency-Key`` (T3-05).
     idempotency: Idempotency = field(default_factory=Idempotency)
+    # T4-05: las reservas consultan la base, fuera del bucle de eventos. Un solo hilo, como la
+    # instantánea: así se puede cerrar su conexión al parar.
+    budgeter: ThreadPoolExecutor = field(
+        default_factory=lambda: ThreadPoolExecutor(1, "kronllm-budget")
+    )
+
+    async def close_budgets(self) -> None:
+        closing = asyncio.get_running_loop().run_in_executor(self.budgeter, close_connection)
+        await asyncio.wait({closing}, timeout=5)
+        self.budgeter.shutdown(wait=False, cancel_futures=True)
 
     # --- Entrar
 
@@ -144,6 +170,7 @@ class _Gateway:
             headers = {"www-authenticate": "Bearer"}
             raise ApiError(401, "invalid_api_key", text, headers=headers)
         note(key=caller.key)
+        request.scope[BUDGETS] = snapshot.budgets
         return caller, snapshot.routes
 
     async def _read(self, request: Request) -> Object:
@@ -246,6 +273,8 @@ class _Gateway:
         spent.stream = call.stream
         if problem is not None:
             raise problem
+        # Con presupuesto, las palabras ocupan pocas veces menos de 4 bytes por token.
+        options = await self._reserve(request, caller, options, "chat", estimate(call) * 4)
         deadline = time.monotonic() + self.limits.total
         tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
         held.append(tries)
@@ -286,10 +315,12 @@ class _Gateway:
         alias, embed, in_base64 = embeddings.parse_request(body)
         candidates, uncertain = self._find(caller, routes, alias)
         options = _usable([Option(route, Call(()), ()) for route in candidates])
+        spent = self._spent(request, caller, options[0].route, "embeddings")
+        size = sum(len(text.encode()) for text in embed.texts)
+        options = await self._reserve(request, caller, options, "embeddings", size // 4)
         deadline = time.monotonic() + self.limits.total
         tries = Tries(options, uncertain, caller.key_id, caller.organization_id, deadline=deadline)
         held.append(tries)
-        spent = self._spent(request, caller, tries.options[0].route, "embeddings")
 
         async def work() -> Response:
             async with self._total():
@@ -369,6 +400,41 @@ class _Gateway:
         except Exception as error:
             response = _failure(error).response()
         return Recording(response, lambda kept: self.idempotency.finish(key, entry, kept))
+
+    async def _reserve(
+        self, request: Request, caller: Caller, options: list[Option], kind: str, input: int
+    ) -> list[Option]:
+        """T4-05: aparta de cada presupuesto que toca a la clave el mayor costo posible entre los
+        destinos con precio en su moneda. Los demás se descartan: sin precio no se puede acotar."""
+        budgets: Budgets = request.scope.get(BUDGETS) or Budgets()
+        if not (limits := budgets.applying(caller)):
+            return options
+        currencies = {limit.currency for limit in limits}
+        kept: list[Option] = []
+        amounts: dict[str, int] = {}
+        for option in options:
+            route = option.route
+            price = budgets.price(caller.organization_id, route.provider, route.model)
+            if price is None or currencies != {price.currency}:
+                continue
+            output = 0 if kind == "embeddings" else _most_output(option)
+            if (amount := most(price, kind, input, output)) is None:
+                continue
+            kept.append(option)
+            amounts[price.currency] = max(amounts.get(price.currency, 0), amount)
+        if not kept:
+            text = "ese alias tiene presupuesto y ninguno de sus destinos tiene precio en su moneda"
+            raise ApiError(503, "budget_unpriced", text, headers=NO_RETRY)
+        loop = asyncio.get_running_loop()
+        about = facts.get()
+        identifier = uuid4() if about is None else UUID(hex=about.request_id)
+        work = partial(reserve_in_thread, caller.organization_id, limits, amounts, identifier)
+        if await loop.run_in_executor(self.budgeter, work) is not None:
+            text = (
+                "se acabó el presupuesto de este mes para tu clave, su proyecto o su organización"
+            )
+            raise ApiError(429, "budget_exceeded", text, headers=NO_RETRY)
+        return kept
 
     def _admit(self, caller: Caller) -> None:
         """El ritmo de la clave (T3-04): antes de leer el cuerpo."""
@@ -573,6 +639,14 @@ def _model(routes: list[Route]) -> Object:
     return {**about, "owned_by": "kronllm", "capabilities": known}
 
 
+def _most_output(option: Option) -> int:
+    """La salida que puede llegar: la pedida, la declarada del modelo o una prudente."""
+    asked = option.call.max_output_tokens
+    declared = option.route.capabilities.limit("max_output_tokens")
+    found = [value for value in (asked, declared) if value is not None]
+    return min(found) if found else DEFAULT_OUTPUT
+
+
 @dataclass(frozen=True)
 class Option:
     """Un destino que puede cumplir lo pedido, con la llamada como le llega y lo que se pierde."""
@@ -716,7 +790,7 @@ def create_app(
         finally:
             # A la vez: si la base no responde, cada uno espera hasta 5 segundos.
             saved = asyncio.to_thread(recorder.close)
-            await asyncio.gather(current.close(), health.close(), saved)
+            await asyncio.gather(current.close(), health.close(), gateway.close_budgets(), saved)
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)
