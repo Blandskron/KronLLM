@@ -229,7 +229,8 @@ def test_the_openai_sdk_understands_our_errors(serve: Any, upstream: Upstream) -
 def test_the_openai_sdk_does_not_pay_twice(serve: Any, upstream: Upstream) -> None:
     """Por su cuenta repetiría cualquier 5xx. Solo le dejamos con lo que no se cobró."""
     with sdk(serve, max_retries=1) as client:
-        for reply, sent in ((error(504), 1), (error(500), 1), (error(503), 2)):
+        # El 503 lo repite KronLLM dos veces, y pide al SDK que no lo repita además (T3-02).
+        for reply, sent in ((error(504), 1), (error(500), 1), (error(503), 3)):
             upstream.requests.clear()
             upstream.always(reply)
             with pytest.raises(openai.APIStatusError):

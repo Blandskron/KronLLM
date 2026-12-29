@@ -98,7 +98,7 @@ def read(path: Path) -> Declaration:
 
 def _aliases(found: Mapping[str, Any]) -> tuple[Entry, ...]:
     """Con un destino, ``provider`` y ``model``; con varios, ``destinations`` (T3-01)."""
-    typed = {*FEATURES, *LIMITS, "destinations", "allow_external"}
+    typed = {*FEATURES, *LIMITS, "destinations", "allow_external", "retry_uncertain"}
     entries = _entries(found, "aliases", ALIAS, set(), {"provider", "model"}, typed)
     for entry in entries:
         if "destinations" in entry.typed:
@@ -190,8 +190,10 @@ def _save_alias(organization: Organization, entry: Entry) -> None:
     typed = dict(entry.typed)
     destinations = typed.pop("destinations", None)
     allow_external = typed.pop("allow_external", False)
-    if not isinstance(allow_external, bool):
-        raise CatalogError("allow_external es true o false")
+    retry_uncertain = typed.pop("retry_uncertain", False)
+    for name, value in (("allow_external", allow_external), ("retry_uncertain", retry_uncertain)):
+        if not isinstance(value, bool):
+            raise CatalogError(f"{name} es true o false")
     if destinations is not None and not isinstance(destinations, list):
         raise CatalogError(
             "destinations es una lista de destinos, como [{ provider = …, model = … }]"
@@ -203,7 +205,8 @@ def _save_alias(organization: Organization, entry: Entry) -> None:
         model=entry.fields.get("model"),
         capabilities=typed,
         destinations=destinations,
-        allow_external=allow_external,
+        allow_external=allow_external is True,
+        retry_uncertain=retry_uncertain is True,
     )
 
 

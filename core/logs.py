@@ -27,6 +27,8 @@ class Facts:
     # Solo si existe y la clave puede usarlo.
     alias: str | None = None
     stream: bool | None = None
+    # Los enviados al proveedor, si se llegó a enviar alguno.
+    attempts: int | None = None
     status: int | None = None
     code: str | None = None
     duration_ms: float | None = None
@@ -35,7 +37,7 @@ class Facts:
 facts: ContextVar[Facts | None] = ContextVar("facts", default=None)
 
 
-def note(**found: str | bool) -> None:
+def note(**found: str | bool | int) -> None:
     """Añade algo a la petición en curso, si la hay."""
     if (about := facts.get()) is not None:
         for name, value in found.items():

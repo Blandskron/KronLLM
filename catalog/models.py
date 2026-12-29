@@ -98,6 +98,8 @@ class Revision(OrganizationOwned):
     number = models.PositiveIntegerField("número")
     # ADR-10: si mezcla destinos locales y externos, alguien lo declaró.
     allow_external = models.BooleanField("puede salir", default=False)
+    # ADR-09: repetir en otro destino lo que pudo cobrarse. Solo si alguien lo declara.
+    retry_uncertain = models.BooleanField("repite lo dudoso", default=False)
     created_at = models.DateTimeField("creada", auto_now_add=True)
 
     class Meta:

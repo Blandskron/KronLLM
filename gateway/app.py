@@ -4,12 +4,13 @@ Una petición, un destino, un intento.
 """
 
 import asyncio
+import logging
 import re
 import time
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -33,11 +34,16 @@ from protocol.model import Call, Effect, Loss
 from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
 from providers import capabilities
 from providers.adapter import Target
+from routing import retry
 from routing.order import order
 from usage.recorder import Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
 NO_STORE = {"cache-control": "no-store"}
+
+
+# Lo que solo puede arreglar quien administra, como una credencial rechazada. Sin contenido.
+alerts = logging.getLogger("kronllm.provider")
 
 
 @dataclass(frozen=True)
@@ -155,16 +161,17 @@ class _Gateway:
             raise Gone from None
         return as_object(loads(bytes(body), "body", unique=True), "body")
 
-    def _find(self, caller: Caller, routes: Routes, alias: str) -> list[Route]:
-        """Los destinos que la clave puede usar, en el orden en que se prueban (T3-01)."""
+    def _find(self, caller: Caller, routes: Routes, alias: str) -> tuple[list[Route], bool]:
+        """Los destinos que la clave puede usar, en el orden en que se prueban (T3-01), y si el
+        alias deja probar otro tras un fallo que pudo cobrarse (ADR-09)."""
         found = routes.find(caller.organization_id, alias)
         allowed = [r for r in found.routes if caller.may_use(alias, r.boundary)] if found else []
-        if not allowed:
+        if not found or not allowed:
             # Lo mismo si no existe que si no se puede usar. Y sin repetirlo: pudo ser una clave.
             text = "ese modelo no existe o tu clave no puede usarlo: mira /v1/models"
             raise ApiError(404, "model_not_found", text, "model")
         note(alias=alias)
-        return order(allowed)
+        return order(allowed), found.retry_uncertain
 
     async def _spending(self, request: Request) -> tuple[Caller, Routes]:
         """Para lo que gasta: si ya no se puede anotar, no se gasta."""
@@ -197,7 +204,7 @@ class _Gateway:
 
     async def model(self, request: Request) -> Response:
         caller, routes = await self._enter(request)
-        return _json(_model(self._find(caller, routes, request.path_params["alias"])))
+        return _json(_model(self._find(caller, routes, request.path_params["alias"])[0]))
 
     async def chat(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
@@ -205,36 +212,48 @@ class _Gateway:
         alias, parsed = chat_completions.parse_request(body)
         call, losses = parsed.value, parsed.losses
         note(stream=call.stream)
-        route, call, losses, problem = _choose(self._find(caller, routes, alias), call, losses)
-        spent = self._spent(request, caller, route, "chat")
+        candidates, uncertain = self._find(caller, routes, alias)
+        options, problem = _choose(candidates, call, losses)
+        spent = self._spent(request, caller, options[0].route, "chat")
         spent.stream = call.stream
         if problem is not None:
             raise problem
-        target = self._target(route)
+        tries = Tries(options, uncertain, deadline=time.monotonic() + self.limits.total)
         if not call.stream:
-            work = self._complete(route, target, call, losses, spent)
-            return await _unless_gone(request.receive, work)
+            return await _unless_gone(request.receive, self._complete(tries, spent))
         encoder = chat_completions.StreamEncoder(
             alias, int(time.time()), include_usage=chat_completions.wants_usage(body)
         )
 
         async def relay(scope: Scope, receive: Receive, send: Send) -> None:
-            await self._relay(scope, receive, send, route, target, call, losses, encoder, spent)
+            await self._relay(scope, receive, send, tries, encoder, spent)
 
         return _Stream(relay)
 
     async def embed(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
         alias, embed, in_base64 = embeddings.parse_request(await self._read(request))
-        route = self._find(caller, routes, alias)[0]
-        spent = self._spent(request, caller, route, "embeddings")
-        target = self._target(route)
+        candidates, uncertain = self._find(caller, routes, alias)
+        options = _usable([Option(route, Call(()), ()) for route in candidates])
+        tries = Tries(options, uncertain, deadline=time.monotonic() + self.limits.total)
+        spent = self._spent(request, caller, tries.options[0].route, "embeddings")
 
         async def work() -> Response:
             async with self._total():
-                found = await attempt.embed(
-                    self.outbound, route.adapter, target, embed, self._patient()
-                )
+                while True:
+                    option = self._next(tries, spent)
+                    try:
+                        found = await attempt.embed(
+                            self.outbound,
+                            option.route.adapter,
+                            self._target(option.route),
+                            embed,
+                            self._patient(),
+                        )
+                        break
+                    except UpstreamFailure as failure:
+                        if not await self._again(tries, failure):
+                            raise
             spent.usage = found.usage
             return _json(embeddings.build_response(found, alias, in_base64))
 
@@ -254,52 +273,101 @@ class _Gateway:
         except TimeoutError:
             raise UpstreamFailure(Kind.UNCERTAIN) from None
 
-    async def _complete(
-        self, route: Route, target: Target, call: Call, losses: tuple[Loss, ...], spent: Spent
-    ) -> Response:
+    def _next(self, tries: Tries, spent: Spent) -> Option:
+        """El destino del intento que empieza, que se cuenta y se anota."""
+        option = tries.options[tries.index]
+        spent.provider, spent.model = option.route.provider, option.route.model
+        spent.attempts += 1
+        note(attempts=spent.attempts)
+        return option
+
+    async def _again(self, tries: Tries, failure: UpstreamFailure) -> bool:
+        """Si se puede intentar otra vez, espera lo que toque y dice dónde (T3-02)."""
+        rule = retry.RULES[failure.kind]
+        if rule.alert:
+            alerts.warning("un proveedor necesita a quien administra: %s", failure.kind.value)
+        remaining = tries.deadline - time.monotonic()
+        pause = retry.wait(tries.tally.retries + 1, failure.retry_after, remaining)
+        step = retry.next_step(
+            failure.kind,
+            tries.tally,
+            more_destinations=tries.index + 1 < len(tries.options),
+            uncertain_allowed=tries.uncertain,
+            can_wait=pause is not None,
+        )
+        if step == "same" and pause is not None:
+            await asyncio.sleep(pause)
+            return True
+        if step == "other":
+            tries.index += 1
+            return True
+        failure.retried = tries.tally.retries > 0
+        return False
+
+    async def _complete(self, tries: Tries, spent: Spent) -> Response:
         async with self._total():
-            answer = await attempt.complete(
-                self.outbound, route.adapter, target, call, self._patient()
-            )
+            while True:
+                option = self._next(tries, spent)
+                route = option.route
+                try:
+                    answer = await attempt.complete(
+                        self.outbound,
+                        route.adapter,
+                        self._target(route),
+                        option.call,
+                        self._patient(),
+                    )
+                    break
+                except UpstreamFailure as failure:
+                    if not await self._again(tries, failure):
+                        raise
         response = answer.value
         spent.usage = response.usage
         with _already_paid():
             built = chat_completions.build_response(response, route.alias, int(time.time()))
-        return _json(built, _dropped((*losses, *answer.losses, *response.losses)))
+        return _json(built, _dropped((*option.losses, *answer.losses, *response.losses)))
 
     async def _relay(
         self,
         scope: Scope,
         receive: Receive,
         send: Send,
-        route: Route,
-        target: Target,
-        call: Call,
-        losses: tuple[Loss, ...],
+        tries: Tries,
         encoder: chat_completions.StreamEncoder,
         spent: Spent,
     ) -> None:
         started = False
         timeouts = Timeouts(self.limits.connect, self.limits.idle, self.limits.first)
         try:
-            async with (
-                self._total(),
-                attempt.stream(self.outbound, route.adapter, target, call, timeouts) as answer,
-            ):
-                async for event in answer.value:
-                    if isinstance(event, Finished):
-                        spent.usage = event.usage
-                    with _already_paid():
-                        data = encoder.feed(event)
-                    if not started:
-                        # Hasta aquí, un fallo del proveedor todavía sale con su código HTTP.
-                        await send(_stream_start(_dropped((*losses, *answer.losses))))
-                        started = True
-                    if data:
-                        await send(_part(data))
-                    if isinstance(event, Finished):
-                        await _drain(answer.value)
+            async with self._total():
+                while True:
+                    option = self._next(tries, spent)
+                    route, losses = option.route, option.losses
+                    target = self._target(route)
+                    try:
+                        async with attempt.stream(
+                            self.outbound, route.adapter, target, option.call, timeouts
+                        ) as answer:
+                            async for event in answer.value:
+                                if isinstance(event, Finished):
+                                    spent.usage = event.usage
+                                with _already_paid():
+                                    data = encoder.feed(event)
+                                if not started:
+                                    # Hasta aquí, un fallo todavía sale con su código HTTP, y se
+                                    # puede intentar otra vez: la aplicación no ha visto nada.
+                                    await send(_stream_start(_dropped((*losses, *answer.losses))))
+                                    started = True
+                                if data:
+                                    await send(_part(data))
+                                if isinstance(event, Finished):
+                                    await _drain(answer.value)
+                                    break
                         break
+                    except UpstreamFailure as refused:
+                        # Con contenido ya enviado no se cambia de proveedor a mitad (ADR-09).
+                        if started or not await self._again(tries, refused):
+                            raise
             await send(_part(b"", more=False))
         except Exception as error:
             failure = _failure(error)
@@ -346,11 +414,34 @@ def _model(routes: list[Route]) -> Object:
     return {**about, "owned_by": "kronllm", "capabilities": known}
 
 
+@dataclass(frozen=True)
+class Option:
+    """Un destino que puede cumplir lo pedido, con la llamada como le llega y lo que se pierde."""
+
+    route: Route
+    call: Call
+    losses: tuple[Loss, ...]
+
+
+@dataclass
+class Tries:
+    """Los intentos de una petición: dónde va, cuántos lleva y hasta cuándo puede (T3-02)."""
+
+    options: list[Option]
+    uncertain: bool
+    index: int = 0
+    tally: retry.Tally = field(default_factory=retry.Tally)
+    # Como ``_total``: todos los intentos y sus esperas caben en el plazo de la petición.
+    deadline: float = 0.0
+
+
 def _choose(
     candidates: list[Route], call: Call, losses: tuple[Loss, ...]
-) -> tuple[Route, Call, tuple[Loss, ...], Exception | None]:
-    """El primer destino que puede cumplir lo pedido (ADR-08). Si ninguno, el primero y por qué."""
-    first: tuple[Route, Call, tuple[Loss, ...], Exception | None] | None = None
+) -> tuple[list[Option], Exception | None]:
+    """Los destinos que pueden cumplir lo pedido, en orden (ADR-08). Si ninguno, el primero y por
+    qué no puede."""
+    found: list[Option] = []
+    first: tuple[Option, Exception] | None = None
     for route in candidates:
         judged = capabilities.judge(call, route.capabilities)
         lost = (*losses, *judged.losses)
@@ -360,12 +451,21 @@ def _choose(
         elif (param := capabilities.overflow(judged.value, route.capabilities)) is not None:
             text = f"no cabe en el contexto del modelo, según lo declarado de «{route.alias}»"
             problem = ApiError(400, "context_length_exceeded", text, param)
+        option = Option(route, judged.value, lost)
         if problem is None:
-            return route, judged.value, lost, None
-        first = first or (route, judged.value, lost, problem)
+            found.append(option)
+        elif first is None:
+            first = (option, problem)
+    if found:
+        return _usable(found), None
     if first is None:
         raise LookupError("un alias sin destinos no llega aquí")
-    return first
+    return [first[0]], first[1]
+
+
+def _usable(options: list[Option]) -> list[Option]:
+    """Sin los que tienen la credencial ilegible, salvo que no quede otro: entonces dice eso."""
+    return [option for option in options if option.route.target is not None] or options[:1]
 
 
 type Handler = Callable[[Request], Awaitable[Response]]

@@ -165,12 +165,14 @@ def save_alias(
     capabilities: Mapping[str, object] | None = None,
     destinations: Sequence[object] | None = None,
     allow_external: bool = False,
+    retry_uncertain: bool = False,
 ) -> Alias:
     """Lo crea o publica otra revisión, si cambia adónde lleva. Las aplicaciones no se enteran.
 
     Con un destino, ``provider``, ``model`` y ``capabilities``; con varios, ``destinations``
     (T3-01). ``capabilities`` es lo que admite el modelo; sin darlas, se desconoce (ADR-08).
-    ``allow_external`` deja mezclar destinos locales y externos (ADR-10).
+    ``allow_external`` deja mezclar destinos locales y externos (ADR-10), y ``retry_uncertain``,
+    probar otro destino tras un fallo que pudo cobrarse (ADR-09).
     """
     _name(name)
     wanted = _wanted(provider, model, capabilities, destinations)
@@ -186,7 +188,7 @@ def save_alias(
         aliases = Alias.objects.in_organization(organization)
         alias = aliases.filter(name=name).first()
         before = _published(organization, alias) if alias else None
-        if before == (sorted(item.key() for item in wanted), allow_external):
+        if before == (sorted(item.key() for item in wanted), allow_external, retry_uncertain):
             return alias  # type: ignore[return-value]
         if alias is None:
             alias = aliases.create(organization=organization, name=name, revision=1)
@@ -195,7 +197,11 @@ def save_alias(
             known = Revision.objects.in_organization(organization).filter(alias=alias)
             number = (known.aggregate(models.Max("number"))["number__max"] or 0) + 1
         revision = Revision.objects.create(
-            organization=organization, alias=alias, number=number, allow_external=allow_external
+            organization=organization,
+            alias=alias,
+            number=number,
+            allow_external=allow_external,
+            retry_uncertain=retry_uncertain,
         )
         Destination.objects.in_organization(organization).bulk_create(
             Destination(
@@ -212,9 +218,10 @@ def save_alias(
         alias.revision = number
         alias.save(update_fields=["revision"])
         action = "alias.create" if before is None else "alias.update"
-        record(
-            action, name, organization_id=organization.pk, **_said(wanted, before), revision=number
-        )
+        details = _said(wanted, before)
+        if retry_uncertain:
+            details["retry_uncertain"] = "true"
+        record(action, name, organization_id=organization.pk, **details, revision=number)
     return alias
 
 
@@ -272,7 +279,7 @@ def _count(value: object, name: str, most: int, where: str) -> int:
 
 def _published(
     organization: Organization, alias: Alias
-) -> tuple[list[tuple[str, str, int, int, str]], bool] | None:
+) -> tuple[list[tuple[str, str, int, int, str]], bool, bool] | None:
     """Lo que dice la revisión en uso, para comparar con lo pedido."""
     revisions = Revision.objects.in_organization(organization)
     revision = revisions.filter(alias=alias, number=alias.revision).first()
@@ -284,11 +291,11 @@ def _published(
         (row.provider.name, row.model, row.priority, row.weight, _sorted(row.capabilities))
         for row in rows
     )
-    return keys, revision.allow_external
+    return keys, revision.allow_external, revision.retry_uncertain
 
 
 def _said(
-    wanted: list[Wanted], before: tuple[list[tuple[str, str, int, int, str]], bool] | None
+    wanted: list[Wanted], before: tuple[list[tuple[str, str, int, int, str]], bool, bool] | None
 ) -> dict[str, str | list[str]]:
     """Para el registro: el destino, si es uno; si son varios, cada uno en una línea."""
     if len(wanted) == 1 and wanted[0].priority == wanted[0].weight == 1:

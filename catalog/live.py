@@ -43,6 +43,8 @@ class Aliased:
     alias: str
     created: int
     routes: tuple[Route, ...]
+    # ADR-09: si puede probar otro destino tras un fallo que pudo cobrarse.
+    retry_uncertain: bool = False
 
 
 class Routes:
@@ -86,11 +88,13 @@ class Reader:
         current: Cipher | None = None
         found: dict[tuple[UUID, str], list[Route]] = {}
         created: dict[tuple[UUID, str], int] = {}
+        uncertain: dict[tuple[UUID, str], bool] = {}
         for row in rows:
             alias: Alias = row.revision.alias
             provider: Provider = row.provider
             where = (alias.organization_id, alias.name)
             created[where] = int(alias.created_at.timestamp())
+            uncertain[where] = row.revision.retry_uncertain
             found.setdefault(where, [])
             if (profile := PROFILES.get(provider.kind)) is None:
                 continue  # lo creó una versión más nueva
@@ -124,7 +128,7 @@ class Reader:
             )
         self._opened = opened
         known = {
-            where: Aliased(where[1], created[where], tuple(routes))
+            where: Aliased(where[1], created[where], tuple(routes), uncertain[where])
             for where, routes in found.items()
             if routes
         }

@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -466,23 +467,29 @@ FAILURES = {
 }
 
 
+# T3-02: con un solo destino, solo se repite en el mismo lo que con seguridad no se cobró, y si la
+# espera cabe en el plazo. El 429 pide 3 segundos y el plazo es de 2,5: no se repite.
+REPEATED = {Kind.OVERLOADED: 3}
+
+
 @pytest.mark.parametrize("kind", FAILURES)
 def test_a_failure_of_the_provider(serve: Serve, upstream: Upstream, kind: Kind) -> None:
     upstream.always(FAILURES[kind])
-    client = serve()
+    client = serve(replace(Limits(), total=2.5))
     answers = [client.ask(), client.ask(stream=True)]
     answers.append(client.send("POST", "/v1/embeddings", {"model": "asistente", "input": "a"}))
 
     expected = UPSTREAM[kind]
     for answer in answers:
         assert (answer.status, answer.error["code"]) == (expected.status, expected.code)
-        assert (answer.headers.get("x-should-retry") != "false") is expected.again
+        # Lo que ya repitió KronLLM no lo repite además el SDK.
+        again = expected.again and kind not in REPEATED
+        assert (answer.headers.get("x-should-retry") != "false") is again
         assert answer.headers.get("retry-after") == ("3" if kind is Kind.RATE_LIMITED else None)
         assert "Fallo" not in answer.body.decode()  # el texto del proveedor
     if kind is Kind.REJECTED:
         assert "(context_length_exceeded)" in answers[0].error["message"]
-    # Una petición por llamada: nada se repite.
-    assert len(upstream.requests) == 3
+    assert len(upstream.requests) == 3 * REPEATED.get(kind, 1)
 
 
 def test_only_what_surely_was_not_charged_can_be_repeated() -> None:
@@ -881,7 +888,8 @@ def test_a_correlation_is_returned_only_if_it_looks_like_one(
 
 
 def test_a_request_leaves_one_line(serve: Serve, upstream: Upstream, journal: Journal) -> None:
-    upstream.reply(chat(), chat_stream(), cut_stream("Media"), error(429))
+    # Pide esperar más de lo que puede durar la petición: no se repite (T3-02).
+    upstream.reply(chat(), chat_stream(), cut_stream("Media"), error(429, Retry_After="999"))
     client = serve()
     answers = [client.ask(), client.ask(stream=True), client.ask(stream=True), client.ask("local")]
     answers += [client.ask("otro"), client.send("GET", "/v1/models/local")]
