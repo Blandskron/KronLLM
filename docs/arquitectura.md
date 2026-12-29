@@ -207,6 +207,23 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 - **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
 - **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.
 
+### Organizaciones y proyectos
+
+Cada organización ve solo lo suyo: proveedores, alias, claves, precios, roles, consumo y auditoría ([código](../tenancy/services.py), [prueba de cruce](../tests/test_organizations.py)). La instalación crea una, `default`; las órdenes la usan si no se dice otra con `--org`.
+
+| Orden | Hace |
+|---|---|
+| `kronllm orgs create ventas --name Ventas` | Crea una organización, con su proyecto principal |
+| `kronllm orgs list` | Las organizaciones de la instancia |
+| `kronllm --org ventas projects create web` | Crea un proyecto en esa organización |
+| `kronllm --org ventas projects list` | Sus proyectos |
+| `kronllm --org ventas keys create app --project web` | Una clave de ese proyecto; sin `--project`, del principal |
+| `kronllm usage --by project` | El consumo por proyecto |
+
+- **`--org` va antes de la orden** y vale para todas las que miran datos: `apply`, `doctor`, `keys`, `alias`, `usage`, `prices`, `members` y `projects`.
+- **La prueba de cruce** llena dos organizaciones y comprueba que ninguna ruta de `/v1` ni ningún listado de la terminal enseña lo de la otra.
+- **Quién puede crear organizaciones:** quien ejecuta órdenes en el servidor. Con la consola, el propietario (T4-08).
+
 ### Roles y permisos
 
 Todo el plano de control pregunta a una sola decisión, `allowed(quién, permiso, organización)` ([tabla](../access/permissions.py), [con la base](../access/members.py), [pruebas](../tests/test_permissions.py)). Deniega por defecto: un permiso o un rol que no reconoce no da nada, y una cuenta desactivada no tiene nada.
@@ -796,7 +813,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 
 - **Porque** una tabla corta se revisa de un vistazo y se prueba entera: cada combinación de quién concede, qué rol y qué rol había ([pruebas](../tests/test_permissions.py)).
 - **El propietario no es un rol** para que ningún camino de organización, ni un proveedor de identidad, pueda llegar a él (A-12).
-- **Descartado:** roles a medida y permisos por proyecto. Se reabre con T4-02 si un proyecto necesita los suyos.
+- **Descartado:** roles a medida y permisos por proyecto. Se reabre si un proyecto necesita los suyos.
 - **Decidido** el 2026-12-29 por el agente, a falta de que Bastian lo revise: cambiarlo antes de que haya consola cuesta poco.
 
 ### Hechos de los proveedores

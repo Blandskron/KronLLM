@@ -24,7 +24,7 @@ from access.services import AccessError
 from audit.services import record
 from core.boundary import Boundary
 from core.secret import Secret
-from tenancy.models import Organization
+from tenancy.models import Organization, Project
 from tenancy.services import default_project
 
 ID_ALPHABET = string.digits + string.ascii_lowercase
@@ -59,6 +59,7 @@ def create_key(
     local_only: bool = False,
     per_minute: int | None = None,
     at_once: int | None = None,
+    project: Project | None = None,
 ) -> tuple[ApiKey, Secret[str]]:
     """La clave se devuelve una vez y no se puede recuperar.
 
@@ -74,6 +75,8 @@ def create_key(
     for limit, text in ((per_minute, "por minuto"), (at_once, "a la vez")):
         if limit is not None and not 0 < limit <= MAX_PACE:
             raise AccessError(f"las peticiones {text} van de 1 a {MAX_PACE}")
+    if project is not None and project.organization_id != organization.pk:
+        raise AccessError("ese proyecto es de otra organización")
     if lifetime is not None and not timedelta() < lifetime <= MAX_LIFETIME:
         raise AccessError(f"una clave dura entre 1 y {MAX_LIFETIME.days} días")
     identifier = _random(ID_ALPHABET, ID_LENGTH)
@@ -81,7 +84,7 @@ def create_key(
     with transaction.atomic():
         row = ApiKey.objects.create(
             organization=organization,
-            project=default_project(organization),
+            project=project or default_project(organization),
             name=name,
             identifier=identifier,
             hash=_hash(key),
@@ -96,6 +99,7 @@ def create_key(
             str(row),
             organization_id=organization.pk,
             name=name,
+            project=row.project.slug,
             aliases=row.aliases,
             local_only=int(local_only),
             per_minute=per_minute,
@@ -106,7 +110,11 @@ def create_key(
 
 
 def list_keys(organization: Organization) -> QuerySet[ApiKey]:
-    return ApiKey.objects.in_organization(organization).order_by("created_at")
+    return (
+        ApiKey.objects.in_organization(organization)
+        .select_related("project")
+        .order_by("created_at")
+    )
 
 
 def revoke_key(organization: Organization, text: str) -> ApiKey:

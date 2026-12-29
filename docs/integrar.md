@@ -107,6 +107,7 @@ Una orden que falla termina con 1 y escribe en la salida de errores `kronllm: [c
 | `access` | El propietario, su contraseña o una clave de API | Lo que dice el mensaje |
 | `installation` | Instalar, copiar o restaurar | Lo que dice el mensaje |
 | `usage` | Lo que se pide a `kronllm usage` | Lo que dice el mensaje |
+| `tenancy` | Una organización o un proyecto que no existe o ya existe | Lo que dice el mensaje; `orgs list` y `projects list` dicen cuáles hay |
 | `invalid` | Un valor que no cumple las reglas, como una contraseña corta | Cambiarlo |
 | `order` | Algo que da quien escribe la orden, como `--password-file` cuando no hay terminal | Lo que dice el mensaje |
 | `not_ready` | `kronllm health`: el servidor no responde o no está listo | Ejecutar `doctor` |

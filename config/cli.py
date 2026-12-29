@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from access.models import ApiKey
     from core.settings import ConfigurationError
     from installation.report import Check
+    from tenancy.models import Organization
     from usage.models import RequestRecord
 
 
@@ -32,6 +33,7 @@ CODES = (
     ("catalog.services.CatalogError", "catalog"),
     ("installation.services.InstallationError", "installation"),
     ("usage.services.UsageError", "usage"),
+    ("tenancy.services.TenancyError", "tenancy"),
     ("django.core.exceptions.ValidationError", "invalid"),
     ("django.db.utils.Error", "database"),
 )
@@ -139,9 +141,8 @@ def _restore(source: Path, key: Path | None) -> None:
 
 def _apply(file: Path) -> None:
     from catalog.declared import Change, apply, read
-    from tenancy.services import default_organization
 
-    for done in apply(default_organization(), read(file)):
+    for done in apply(_organization(), read(file)):
         # Lo que el archivo no nombra no es el resultado de la orden: va aparte.
         where = sys.stderr if done.change == Change.UNDECLARED else sys.stdout
         print(f"{done.kind} {done.name}: {done.change}", file=where)
@@ -150,7 +151,7 @@ def _apply(file: Path) -> None:
 def _doctor(*, as_json: bool) -> int:
     from installation.doctor import examine
 
-    return _tell(examine(), as_json=as_json)
+    return _tell(examine(None if _chosen is None else _organization()), as_json=as_json)
 
 
 def _tell(checks: Sequence[Check], *, as_json: bool) -> int:
@@ -179,12 +180,13 @@ def _create_key(
     local: bool,
     per_minute: int | None,
     at_once: int | None,
+    project: str | None = None,
 ) -> None:
     from access.keys import create_key
     from catalog.services import check_aliases
-    from tenancy.services import default_organization
+    from tenancy.services import project as find_project
 
-    organization = default_organization()
+    organization = _organization()
     if aliases is not None:
         check_aliases(organization, aliases)
     try:
@@ -199,6 +201,7 @@ def _create_key(
         local_only=local,
         per_minute=per_minute,
         at_once=at_once,
+        project=find_project(organization, project),
     )
     # Solo la clave va a la salida estándar, para guardarla sin enseñarla.
     print(key.reveal())
@@ -207,6 +210,8 @@ def _create_key(
 
 def _describe(row: ApiKey) -> str:
     aliases = "todos los alias" if row.aliases is None else ", ".join(row.aliases)
+    if not row.project.is_default:
+        aliases += f", proyecto {row.project.slug}"
     if row.local_only:
         aliases += ", solo locales"
     if row.per_minute is not None:
@@ -219,9 +224,8 @@ def _describe(row: ApiKey) -> str:
 
 def _list_keys() -> None:
     from access.keys import list_keys
-    from tenancy.services import default_organization
 
-    rows = list(list_keys(default_organization()))
+    rows = list(list_keys(_organization()))
     for row in rows:
         print(_describe(row))
     if not rows:
@@ -230,17 +234,50 @@ def _list_keys() -> None:
 
 def _revoke_key(identifier: str) -> None:
     from access.keys import revoke_key
-    from tenancy.services import default_organization
 
-    row = revoke_key(default_organization(), identifier)
+    row = revoke_key(_organization(), identifier)
     print(f"Clave revocada: {row} ({row.name}).")
+
+
+def _orgs(action: str, slug: str, name: str) -> None:
+    from tenancy.services import create_organization, organizations
+
+    if action == "create":
+        found = create_organization(slug, name)
+        print(f"Organización creada: {found.slug}. Sus órdenes llevan --org {found.slug}.")
+        return
+    for found in organizations():
+        mark = "  (de la instalación)" if found.is_default else ""
+        print(f"{found.slug}  {found.name}{mark}")
+
+
+def _projects(action: str, slug: str, name: str) -> None:
+    from tenancy.services import create_project, projects
+
+    organization = _organization()
+    if action == "create":
+        found = create_project(organization, slug, name)
+        print(f"Proyecto creado: {found.slug}. Sus claves, con --project {found.slug}.")
+        return
+    for found in projects(organization):
+        mark = "  (principal)" if found.is_default else ""
+        print(f"{found.slug}  {found.name}{mark}")
+
+
+_chosen: str | None = None
+
+
+def _organization() -> Organization:
+    """La de ``--org``, o la de la instalación."""
+    from tenancy.services import organization
+
+    return organization(_chosen)
 
 
 def _prices() -> None:
     from catalog.prices import prices, shown
-    from tenancy.services import default_organization
 
-    rows = prices(default_organization())
+    rows = prices(_organization())
     for row in rows:
         amounts = " ".join(
             f"{name}={shown(getattr(row, name))}"
@@ -254,9 +291,8 @@ def _prices() -> None:
 
 def _members(action: str, email: str, role: str) -> None:
     from access.members import TERMINAL, grant, members, revoke
-    from tenancy.services import default_organization
 
-    organization = default_organization()
+    organization = _organization()
     match action:
         case "list":
             rows = members(TERMINAL, organization)
@@ -274,9 +310,8 @@ def _members(action: str, email: str, role: str) -> None:
 
 def _revisions(name: str) -> None:
     from catalog.services import revisions
-    from tenancy.services import default_organization
 
-    for number, current, lines in revisions(default_organization(), name):
+    for number, current, lines in revisions(_organization(), name):
         print(f"{number}{' (en uso)' if current else ''}")
         for line in lines:
             print(f"  {line}")
@@ -284,9 +319,8 @@ def _revisions(name: str) -> None:
 
 def _use_revision(name: str, number: int) -> None:
     from catalog.services import use_revision
-    from tenancy.services import default_organization
 
-    use_revision(default_organization(), name, number)
+    use_revision(_organization(), name, number)
     # Se dice: el próximo «apply» publicará lo que diga el archivo, si es distinto.
     print(f"{name} usa la revisión {number}. «kronllm apply» publicará la del archivo si difiere.")
 
@@ -313,10 +347,9 @@ def _usage(days: int, by: str, *, each: bool, as_json: bool) -> None:
     import json
     from dataclasses import asdict
 
-    from tenancy.services import default_organization
     from usage.services import By, requests, totals
 
-    organization = default_organization()
+    organization = _organization()
     if each:
         for row in requests(organization, days):
             print(json.dumps(_request(row)))
@@ -412,6 +445,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="kronllm", description="KronLLM by BLANDSKRON", allow_abbrev=False
     )
     parser.add_argument("--version", action="version", version=f"kronllm {version('kronllm')}")
+    text = "la organización, por su identificador; sin decirlo, la de la instalación"
+    parser.add_argument("--org", metavar="ORGANIZACIÓN", help=text)
     orders = parser.add_subparsers(dest="order", metavar="orden")
 
     def order(name: str, text: str) -> argparse.ArgumentParser:
@@ -454,8 +489,9 @@ def _parser() -> argparse.ArgumentParser:
     text = "Peticiones, tokens y tiempo, por alias. No enseña contenido: no se guarda."
     usage = order("usage", text)
     usage.add_argument("--days", type=int, default=30, metavar="DÍAS", help="30 si no se dice")
-    text = "suma por alias, por clave o por proveedor y modelo"
-    usage.add_argument("--by", choices=("alias", "key", "provider"), default="alias", help=text)
+    text = "suma por alias, por clave, por proveedor y modelo o por proyecto"
+    choices = ("alias", "key", "provider", "project")
+    usage.add_argument("--by", choices=choices, default="alias", help=text)
     shape = usage.add_mutually_exclusive_group()
     shape.add_argument("--json", action="store_true", help="los totales, para un programa")
     text = "en vez de sumar, cada petición, una por línea en JSON"
@@ -476,6 +512,7 @@ def _parser() -> argparse.ArgumentParser:
 
     new = action("create", "Crea una clave y escribe solo la clave. No se puede volver a enseñar.")
     new.add_argument("name", metavar="aplicación")
+    new.add_argument("--project", metavar="PROYECTO", help="el proyecto; sin decirlo, el principal")
     new.add_argument("--alias", action="append", help="limita la clave a este alias; se repite")
     new.add_argument("--days", type=int, metavar="DÍAS", help="caduca pasados estos días")
     text = 'solo proveedores con boundary = "local": nada sale de tu red por ningún alias'
@@ -497,6 +534,18 @@ def _parser() -> argparse.ArgumentParser:
     use = step("use", "Vuelve a una revisión anterior, o a otra: las aplicaciones no se enteran.")
     use.add_argument("name", metavar="alias")
     use.add_argument("revision", type=int, metavar="revisión")
+    groups = order("orgs", "Organizaciones de la instancia: cada una ve solo lo suyo.")
+    kinds = groups.add_subparsers(dest="action", metavar="acción", required=True)
+    made = kinds.add_parser("create", help="Crea una organización con su proyecto principal.")
+    made.add_argument("slug", metavar="identificador", help="en minúsculas, como «ventas»")
+    made.add_argument("--name", default="", help="el nombre que se enseña")
+    kinds.add_parser("list", help="Enseña las organizaciones.")
+    works = order("projects", "Proyectos de la organización: cada clave es de uno.")
+    sorts = works.add_subparsers(dest="action", metavar="acción", required=True)
+    started = sorts.add_parser("create", help="Crea un proyecto en la organización.")
+    started.add_argument("slug", metavar="identificador", help="en minúsculas, como «web»")
+    started.add_argument("--name", default="", help="el nombre que se enseña")
+    sorts.add_parser("list", help="Enseña los proyectos de la organización.")
     order("prices", "Precios por millón de tokens, con su origen y desde cuándo valen.")
     people = order("members", "Roles de las cuentas en la organización: admin, developer o viewer.")
     tasks = people.add_subparsers(dest="action", metavar="acción", required=True)
@@ -551,6 +600,7 @@ def _run(options: argparse.Namespace) -> int:
                         local=options.local,
                         per_minute=options.per_minute,
                         at_once=options.at_once,
+                        project=options.project,
                     )
                 case "list":
                     _list_keys()
@@ -558,6 +608,10 @@ def _run(options: argparse.Namespace) -> int:
                     _revoke_key(options.identifier)
         case "prices":
             _prices()
+        case "orgs":
+            _orgs(options.action, getattr(options, "slug", ""), getattr(options, "name", ""))
+        case "projects":
+            _projects(options.action, getattr(options, "slug", ""), getattr(options, "name", ""))
         case "members":
             _members(options.action, getattr(options, "email", ""), getattr(options, "role", ""))
         case "alias":
@@ -612,9 +666,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     from audit.services import Actor, acting
     from catalog.services import CatalogError
     from installation.services import InstallationError
+    from tenancy.services import TenancyError
     from usage.services import UsageError
 
-    known = (Mistake, ConfigurationError, AccessError, CatalogError, InstallationError, UsageError)
+    global _chosen
+    _chosen = options.org
+    known = (
+        Mistake,
+        ConfigurationError,
+        AccessError,
+        CatalogError,
+        InstallationError,
+        UsageError,
+        TenancyError,
+    )
     try:
         with acting(Actor.TERMINAL):
             return _run(options)
