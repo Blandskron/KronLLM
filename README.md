@@ -28,7 +28,7 @@ client.chat.completions.create(model="asistente", messages=[{"role": "user", "co
 
 ## Qué puedes hacer hoy
 
-- **Probarlo en tu equipo,** desde este repositorio y sin programar: un archivo dice qué proveedores y modelos usas, y unas pocas órdenes lo ponen en marcha.
+- **Probarlo en tu equipo,** desde este repositorio y sin programar: un archivo dice qué proveedores y modelos usas, y `docker compose up` lo pone en marcha, con su copia de seguridad.
 - **Saber qué se gasta.** `kronllm usage` suma los tokens por alias, clave o proveedor, y `kronllm audit` dice qué se ha cambiado.
 - **Dejar tu proyecto preparado.** Con el [manual](docs/integrar.md), un agente reúne tus llamadas a modelos en tres variables. Pasar a KronLLM es cambiar sus valores.
 

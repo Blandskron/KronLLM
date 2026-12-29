@@ -38,7 +38,7 @@ Las pruebas usan proveedores **simulados**. Las llamadas reales van aparte, con 
 
 **Se nota en que** un agente sin contexto recibe un proyecto con Docker y la frase «integra KronLLM», y la aplicación acaba respondiendo.
 
-Así debe quedar el camino. Las órdenes de KronLLM ya existen; el Compose, no:
+Así debe quedar el camino. Ya funciona con el Compose del repositorio; con la imagen publicada, no:
 
 ```bash
 docker compose up -d --wait                            # un contenedor, sin nada más
@@ -48,7 +48,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T1-11 | Compose y copia | — | Un servicio y un volumen; arranca a la primera en Windows, macOS y Linux, con Ollama en el equipo o una clave de proveedor; copia y restauración con la clave maestra | M |
+| T1-11 | Compose en Windows y macOS | — | El [Compose](compose.yaml), con su copia, ya se comprueba en Linux. Falta que arranque a la primera en Windows y macOS, con Ollama en el equipo o una clave de proveedor, y medir allí cuánto tarda | S |
 | T1-15 | Manual ejecutable | T1-11 | La CI ejecuta cada orden de [integrar](docs/integrar.md); ejemplos en Python y JavaScript; `kronllm guide` lo escribe sin clonar el repositorio; cada error trae un código que el manual explica | M |
 | T1-16 | Prueba con agentes | T1-15 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
 | T1-17 | Publicar la 0.1 | todas | Imagen firmada, SBOM y ficha de Docker Hub; pendientes P-01, P-03 y P-05 resueltos; autorización del propietario | S |

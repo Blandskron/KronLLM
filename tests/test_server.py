@@ -47,6 +47,7 @@ from catalog.models import Credential
 from catalog.services import save_alias, save_provider
 from config import cli
 from core.logs import JsonFormatter
+from core.net import probe
 from core.secret import Secret
 from core.settings import load
 from gateway import chat_completions, snapshot
@@ -725,6 +726,20 @@ def test_many_probes_are_one_reading(serve: Serve, monkeypatch: pytest.MonkeyPat
     for _ in range(10):
         assert client.send("GET", "/health/ready").status == 200
     assert len(looked) <= 2
+
+
+def test_the_container_probe_asks_only_this_machine(
+    serve: Serve, capsys: pytest.CaptureFixture[str]
+) -> None:
+    port = serve().port
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        nobody = unused.getsockname()[1]
+
+    assert (probe(port), probe(nobody), probe(port, "/v1/models")) == (200, None, 401)
+    assert cli.main(["health", "--port", str(port)]) == 0
+    assert cli.main(["health", "--port", str(nobody)]) == 1
+    assert f"no responde en el puerto {nobody}" in capsys.readouterr().err
 
 
 # --- Registro

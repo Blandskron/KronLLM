@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# La carpeta que compose.yaml monta en /config: lleva credenciales.
+/kronllm/

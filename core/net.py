@@ -409,3 +409,19 @@ class Outbound:
 
     async def aclose(self) -> None:
         await self._pool.aclose()
+
+
+def probe(port: int, path: str = "/health/ready", seconds: float = 3) -> int | None:
+    """El estado HTTP de ``kronllm serve`` en este mismo equipo, para la sonda del contenedor.
+
+    Solo 127.0.0.1 y sin TLS: no sale de la máquina, y nadie elige adónde va. ``None`` si no
+    responde a tiempo.
+    """
+    timeouts = {"connect": seconds, "read": seconds, "write": seconds, "pool": seconds}
+    try:
+        with httpcore2.ConnectionPool() as pool:
+            url = f"http://127.0.0.1:{port}{path}"
+            reply = pool.request("GET", url, extensions={"timeout": timeouts})
+    except httpcore2.NetworkError, httpcore2.TimeoutException, httpcore2.ProtocolError:
+        return None
+    return reply.status
