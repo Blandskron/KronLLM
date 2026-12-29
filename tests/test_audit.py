@@ -81,6 +81,17 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
     assert told(alias("uno")) == []
     assert told(alias("dos")) == [("alias.update", "nuevo", details | {"model": "dos"})]
 
+    # T2-09: declarar o quitar una capacidad también es un cambio, y se dice cuál.
+    def declare() -> object:
+        return save_alias(
+            mine, "nuevo", provider="propio", model="dos", capabilities={"tools": False}
+        )
+
+    [(_, _, said)] = told(declare)
+    assert said["capabilities"] == ["tools=false"]
+    [(_, _, said)] = told(alias("dos"))
+    assert said["capabilities"] == []
+
 
 def test_keys(mine: Organization) -> None:
     keys: list[str] = []

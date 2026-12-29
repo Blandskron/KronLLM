@@ -330,6 +330,33 @@ def test_wrong_embeddings_are_not_sent(
 # --- Lo que no se acepta
 
 
+def test_what_the_model_does_not_admit_is_refused_or_left_out(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T2-09: según lo declarado del alias, y sin llegar al proveedor lo que no cabe."""
+    declared = {"tools": False, "temperature": False, "context_window": 1000}
+    save_alias(mine, "asistente", provider="nube", model="modelo-real", capabilities=declared)
+    upstream.always(chat())
+    client = serve()
+    tools = [{"type": "function", "function": {"name": "f"}}]
+
+    refused = client.ask(tools=tools)
+    assert (refused.status, refused.error["code"]) == (400, "unsupported_capability")
+    assert "tools" in refused.error["message"]
+    too_long = client.ask(max_tokens=2000)
+    assert (too_long.status, too_long.error["code"]) == (400, "context_length_exceeded")
+    assert too_long.error["param"] == "max_tokens"
+    assert upstream.requests == []
+
+    answer = client.ask(temperature=0.3)
+    assert answer.status == 200
+    assert answer.headers["x-kronllm-dropped-params"] == "temperature"
+    assert "temperature" not in upstream.requests[0].json()
+    model = client.send("GET", "/v1/models/asistente").json()
+    assert model["capabilities"]["tools"] == {"value": False, "source": "declared"}
+    assert client.send("GET", "/v1/models/local").json()["capabilities"] == {}
+
+
 def test_a_request_out_of_the_contract_is_not_sent(serve: Serve, upstream: Upstream) -> None:
     client = serve()
     plain = json.dumps(question()).encode()

@@ -31,6 +31,7 @@ from protocol.events import Event, Finished
 from protocol.failure import Kind, UpstreamFailure
 from protocol.model import Call, Effect, Loss
 from protocol.reading import Json, Object, ProtocolError, as_object, loads, wire
+from providers import capabilities
 from providers.adapter import Target
 from usage.recorder import Recorder, Spent
 
@@ -203,8 +204,13 @@ class _Gateway:
         spent = self._spent(request, caller, route, "chat")
         spent.stream = call.stream
         target = self._target(route)
+        judged = capabilities.judge(call, route.capabilities)
+        call, losses = judged.value, (*losses, *judged.losses)
         if broken := tuple(loss for loss in losses if loss.effect is Effect.CONTRACT):
             raise CannotExpress(broken)
+        if (param := capabilities.overflow(call, route.capabilities)) is not None:
+            text = f"no cabe en el contexto del modelo, según lo declarado de «{alias}»"
+            raise ApiError(400, "context_length_exceeded", text, param)
         if not call.stream:
             work = self._complete(route, target, call, losses, spent)
             return await _unless_gone(request.receive, work)
@@ -334,7 +340,8 @@ def _stream_start(headers: dict[str, str]) -> Message:
 
 def _model(route: Route) -> Object:
     about: Object = {"id": route.alias, "object": "model", "created": route.created}
-    return {**about, "owned_by": "kronllm"}
+    # Lo que se sabe que admite, y de dónde sale. Lo desconocido no aparece.
+    return {**about, "owned_by": "kronllm", "capabilities": route.capabilities.known()}
 
 
 type Handler = Callable[[Request], Awaitable[Response]]

@@ -45,6 +45,8 @@ model = "llama3.2"
 | `credential_file` | Obligatorio en los que van con credencial; en vLLM y LM Studio, solo si les pusiste clave. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
 | `boundary` | `local` si lo que se le envía no sale de tu red, o `external`, que es lo que vale si no se dice. Lo declaras tú: KronLLM no puede comprobarlo. Ollama también ejecuta modelos en su nube: con `local`, usa solo modelos descargados |
 | `provider`, `model` | El nombre de un proveedor de este archivo y el modelo como lo llama él |
+| `tools`, `images`, `json_schema`, `temperature` | Opcionales en un alias, `true` o `false`: si ese modelo admite herramientas, imágenes, un esquema para la respuesta y `temperature` con `top_p`. Sin decirlo, se envía y decide el proveedor. Con `false`, los tres primeros dan 400 `unsupported_capability` sin llegar al proveedor, y `temperature` y `top_p` se omiten y se avisa |
+| `context_window`, `max_output_tokens` | Opcionales en un alias, en tokens. Lo que con seguridad no cabe da 400 `context_length_exceeded` sin llegar al proveedor. KronLLM no recorta ni resume |
 
 - **La clave la guarda el usuario en ese archivo.** No se la pidas en la conversación.
 - Un nombre con punto va entre comillas: `[aliases."gpt-4.1"]`.
@@ -218,7 +220,7 @@ Comprobado en la documentación de [OpenAI](https://developers.openai.com/api/do
 
 Es lo que responde el servidor del repositorio ([pruebas](../tests/test_server.py)); la imagen publicada aún no lo trae.
 
-`GET /v1/models`, `POST /v1/chat/completions` y `POST /v1/embeddings`, con `Authorization: Bearer kllm_…`. En embeddings se admiten `model`, `input` (un texto o hasta 2048), `dimensions` y `encoding_format`. El cuerpo es `application/json`, de 20 MiB como mucho.
+`GET /v1/models`, `POST /v1/chat/completions` y `POST /v1/embeddings`, con `Authorization: Bearer kllm_…`. Cada modelo de `/v1/models` trae `capabilities`: lo que se sabe que admite, cada dato con su `value` y su `source` (`declared`, si lo dice `kronllm.toml`). Lo desconocido no aparece. En embeddings se admiten `model`, `input` (un texto o hasta 2048), `dimensions` y `encoding_format`. El cuerpo es `application/json`, de 20 MiB como mucho.
 
 Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 
@@ -228,6 +230,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `model_not_found` | 404 | Usar un alias de `/v1/models`: ese no existe o la clave no puede usarlo |
 | `unsupported_parameter`, `invalid_request` | 400 | Corregir el campo que dice `param` |
 | `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido; el mensaje dice qué |
+| `context_length_exceeded` | 400 | No cabe en el modelo de ese alias: acortar los mensajes o pedir menos `max_tokens`, según `param` |
 | `request_too_large`, `unsupported_media_type`, `request_timeout` | 413, 415, 408 | Corregir el envío |
 | `not_found`, `method_not_allowed` | 404, 405 | Corregir la ruta o el método: solo existen las tres de arriba |
 | `provider_rejected` | 400 | El proveedor no acepta la petición; el motivo, si lo da, va entre paréntesis |

@@ -345,6 +345,12 @@ Por **modelo y destino**, no por proveedor. Cada dato dice de dónde sale: del c
 
 La ventana de contexto se estima antes de enviar y se rechaza lo que con seguridad no cabe. KronLLM no recorta ni resume mensajes.
 
+Hoy los datos salen de un solo sitio: lo que quien administra declara en cada alias de `kronllm.toml` (`tools`, `images`, `json_schema`, `temperature`, `context_window` y `max_output_tokens`), con origen `declared` ([código](../providers/capabilities.py)). `/v1/models` enseña cada dato con su origen. KronLLM todavía no trae catálogo propio ni comprueba modelos.
+
+- **Lo desconocido se envía y decide el proveedor.** No se supone admitido: no aparece en `/v1/models`, y si el proveedor lo rechaza, el error lo dice. Rechazarlo de entrada dejaría sin herramientas a todo alias sin declarar, también a los de Ollama del manual.
+- **Lo declarado como no admitido no se envía.** Herramientas, imágenes y un esquema dan 400 `unsupported_capability`; `temperature` y `top_p` se omiten y se avisa en `X-KronLLM-Dropped-Params`.
+- **El contexto se estima por debajo:** los bytes de los textos y las herramientas entre 16, sin las imágenes, más `max_tokens`. Si supera `context_window`, o `max_tokens` supera `max_output_tokens`, 400 `context_length_exceeded` con `param`.
+
 ## Enrutado
 
 Primero se filtra y después se elige: permitido para la clave, dentro de la [frontera de datos](#adr-10), capaz de lo que se pide, sano y con cupo. Ningún ahorro justifica un destino no permitido. La decisión y los descartes quedan en el registro.
@@ -455,7 +461,7 @@ Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas s
 
 | Hecho | Cuándo |
 |---|---|
-| `provider.create`, `provider.update`, `alias.create`, `alias.update` | Cambia de verdad: repetir `apply` no deja rastro |
+| `provider.create`, `provider.update`, `alias.create`, `alias.update` | Cambia de verdad: repetir `apply` no deja rastro. Un alias con capacidades declaradas, o que deja de tenerlas, las dice |
 | `credential.set` | Se guarda una credencial. No dice cuál |
 | `api_key.create`, `api_key.revoke` | Con su parte pública |
 | `setup_code.issue`, `owner.create`, `owner.recover` | Con el identificador del propietario, no su correo |
@@ -588,7 +594,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 **Capacidades por modelo, con procedencia, y nada descartado en silencio.** Detalle en [arquitectura](#capacidades).
 
 - **Porque** los proveedores ignoran campos sin avisar, y dentro de uno mismo unos modelos rechazan lo que otros aceptan.
-- **Lo desconocido no se supone:** un modelo local nuevo empieza sin herramientas ni imágenes hasta que se comprueba o alguien lo declara.
+- **Lo desconocido no se supone:** no aparece como admitido, y se envía para que decida el proveedor (T2-09). Que un modelo local nuevo empiece sin herramientas ni imágenes espera a que haya catálogo o comprobación: hoy dejaría sin herramientas a todo alias sin declarar.
 - **Descartado:** preguntar al proveedor en cada arranque; copiar el catálogo de otro proyecto sin fecha ni origen.
 
 ### ADR-09
