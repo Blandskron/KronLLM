@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from django.db import transaction
 from serving import CREDENTIAL, an_instance  # noqa: F401
+from terminal import kronllm
 
 from access import services as access
 from access.keys import create_key, revoke_key
@@ -19,6 +20,7 @@ from catalog import services as catalog
 from catalog.services import CatalogError, save_alias, save_provider
 from config import cli
 from core.master_key import load
+from core.master_key import read as load_key
 from core.secret import Secret
 from installation import services as installation
 from installation.services import (
@@ -234,3 +236,21 @@ def test_the_order_writes_one_line_each(
     assert last["details"]["name"] == "Mi aplicación"
     assert key not in output
     assert CREDENTIAL not in output
+
+
+def test_a_restored_copy_says_so_and_with_which_key(tmp_path: Path) -> None:
+    """En otro proceso: restaurar cambia toda la base, también la de esta suite si fuera aquí."""
+    before, after = tmp_path / "antes", tmp_path / "despues"
+    before.mkdir()
+    after.mkdir()
+    for data, arguments in (
+        (before, ("migrate",)),
+        (before, ("backup", tmp_path / "copia")),
+        (after, ("restore", tmp_path / "copia", "--key", before / "master.key")),
+    ):
+        assert kronllm(data, *arguments)[0] == 0
+
+    *_, last = map(json.loads, kronllm(after, "audit")[1].splitlines())
+
+    key = load_key(before / "master.key").current.id
+    assert (last["actor"], last["action"], last["target"]) == ("terminal", "backup.restore", key)

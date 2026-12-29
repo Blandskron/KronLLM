@@ -122,6 +122,20 @@ def load(settings: Settings) -> Keyring:
     return _parse(data)
 
 
+def read(source: Path) -> Keyring:
+    """La clave guardada aparte, para restaurar una copia. Sus permisos los decide quien la trae."""
+    try:
+        with source.open("rb") as file:
+            data = file.read(MAX_FILE + 1)
+    except OSError as error:
+        raise MasterKeyError(
+            f"clave maestra: no se puede leer {source}: {error.strerror}"
+        ) from None
+    if len(data) > MAX_FILE:
+        raise MasterKeyError("clave maestra: el archivo es demasiado grande")
+    return _parse(data)
+
+
 def _write_aside(path: Path, data: bytes) -> Path:
     """Copia completa y en disco junto al destino: nadie llega a ver un archivo a medias."""
     aside = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
@@ -167,6 +181,22 @@ def create(settings: Settings) -> Keyring:
     except OSError as error:
         raise MasterKeyError(f"clave maestra: no se puede crear {path}: {error.strerror}") from None
     return load(settings)
+
+
+def adopt(settings: Settings, keyring: Keyring) -> None:
+    """Restaurar: pone la clave de una copia donde no hay ninguna. Nunca pisa otra."""
+    path = _own(settings)
+    try:
+        aside = _write_aside(path, _dump(keyring.keys))
+        try:
+            os.link(aside, path)
+        finally:
+            aside.unlink()
+        _sync_folder(path.parent)
+    except FileExistsError:
+        raise MasterKeyError(f"clave maestra: ya hay una en {path}, y no se pisa") from None
+    except OSError as error:
+        raise MasterKeyError(f"clave maestra: no se puede crear {path}: {error.strerror}") from None
 
 
 def _replace(settings: Settings, keys: tuple[MasterKey, ...]) -> Keyring:

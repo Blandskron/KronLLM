@@ -19,6 +19,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 - `kronllm audit` enseña cada cambio de proveedores, credenciales, alias, claves, propietario y clave maestra. Solo se añade. Lo anterior a esta versión no consta.
 - `kronllm usage` suma peticiones, tokens y tiempo por alias, clave o proveedor; con `--each`, enseña cada petición. Lo que el proveedor no informa consta como desconocido, no como cero. Si la base no responde, el consumo espera en memoria; con 10 000 peticiones pendientes, se rechazan las nuevas con 503.
 - `kronllm rotate-master-key` cambia la clave maestra y vuelve a cifrar las credenciales.
+- `kronllm backup` copia la base SQLite, también con `serve` en marcha, sin la clave maestra. `kronllm restore` la pone en una carpeta de datos vacía con su clave, y antes comprueba que esa clave abre cada credencial; si algo falla, no deja nada.
 - Base de datos en SQLite o PostgreSQL, con una organización y un proyecto por defecto.
 - Órdenes `kronllm migrate`, `setup-code`, `create-owner` y `recover-owner`: preparar la instancia, crear a su propietario una sola vez y recuperar su acceso. Sesión con límite de intentos, aún sin pantalla.
 - Una petición de chat con dos topes de salida distintos, un tope de cero, `temperature` o `top_p` fuera de rango, u opciones de streaming desconocidas se rechaza en vez de aceptarse.
