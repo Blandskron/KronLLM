@@ -94,7 +94,6 @@ Sin tareas pendientes: lo hecho está en el [CHANGELOG](CHANGELOG.md), a la espe
 |---|---|---|---|---|
 | T5-02 | Réplicas con Valkey o Redis | — | Límites y cortes compartidos; sin él, la segunda réplica no arranca y dice por qué | L |
 | T5-03 | Métricas y trazas | — | Prometheus y OpenTelemetry; sin contenido, probado; un colector caído no frena nada | M |
-| T5-04 | Retención | — | Plazos por tipo de dato; se comprueba que desaparece | S |
 | T5-05 | Actualizar y recuperar | — | De la 0.1 a esta; de SQLite a PostgreSQL; restaurar en vacío | M |
 | T5-06 | Carga | T5-02 | Método, equipo y latencia añadida publicados | M |
 | T5-07 | Kubernetes | T5-02 | Manifiestos probados en CI; parar no corta un stream | M |

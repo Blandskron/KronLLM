@@ -17,7 +17,11 @@ MASTER_KEY_FILE = "KRONLLM_MASTER_KEY_FILE"
 DATABASE_URL = "KRONLLM_DATABASE_URL"
 PUBLIC_URL = "KRONLLM_PUBLIC_URL"
 PRIVATE_PROVIDERS = "KRONLLM_PRIVATE_PROVIDERS"
-KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL, PRIVATE_PROVIDERS}
+KEEP_REQUESTS = "KRONLLM_KEEP_REQUESTS_DAYS"
+# T5-04: lo que dura el registro de cada petición, si no se dice otra cosa.
+KEEP_DAYS = 90
+MAX_KEEP_DAYS = 3650
+KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL, PRIVATE_PROVIDERS, KEEP_REQUESTS}
 HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
 
@@ -48,6 +52,8 @@ class Settings:
     public_url: str | None
     # ``servidor:puerto`` de la red propia a los que se puede llamar, también sin TLS (A-04).
     private_providers: frozenset[str]
+    # T5-04: días que se guarda el registro de cada petición.
+    keep_requests_days: int = KEEP_DAYS
 
 
 def _path(name: str, value: str) -> Path:
@@ -114,6 +120,14 @@ def _private_providers(value: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def _days(value: str | None) -> int:
+    if value is None:
+        return KEEP_DAYS
+    if not value.isdecimal() or not 1 <= int(value) <= MAX_KEEP_DAYS:
+        raise ConfigurationError(f"{KEEP_REQUESTS}: un número de días, de 1 a {MAX_KEEP_DAYS}")
+    return int(value)
+
+
 def load(environment: Mapping[str, str]) -> Settings:
     unknown = sorted(name for name in environment if name.startswith(PREFIX) and name not in KNOWN)
     if unknown:
@@ -131,4 +145,5 @@ def load(environment: Mapping[str, str]) -> Settings:
         postgresql=_postgresql(environment.get(DATABASE_URL)),
         public_url=_public_url(environment.get(PUBLIC_URL)),
         private_providers=_private_providers(environment.get(PRIVATE_PROVIDERS, "")),
+        keep_requests_days=_days(environment.get(KEEP_REQUESTS)),
     )

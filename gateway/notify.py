@@ -19,9 +19,12 @@ from catalog.webhooks import signature
 from core.net import NetworkError, Outbound, Request, Timeouts
 from tenancy.lease import hold, release
 from usage.budgets import Notice, close_connection, delivered, pending
+from usage.retention import purge
 
 log = logging.getLogger("kronllm.notify")
 EVERY = 5.0
+# T5-04: borrar lo que ha pasado su plazo.
+PURGE_EVERY = 3600.0
 TIMEOUTS = Timeouts(connect=5, idle=10)
 
 
@@ -48,12 +51,17 @@ class Notifier:
 
     async def _run(self) -> None:
         loop = asyncio.get_running_loop()
+        purged = float("-inf")
         while True:
             try:
                 self.active = await loop.run_in_executor(self._thread, hold, WORK, self.holder)
                 if not self.active:
                     await asyncio.sleep(EVERY)
                     continue
+                if time.monotonic() - purged >= PURGE_EVERY:
+                    # Sin línea en el registro: la salida estándar es de las peticiones.
+                    await loop.run_in_executor(self._thread, purge)
+                    purged = time.monotonic()
                 for notice in await loop.run_in_executor(self._thread, pending):
                     ok = await self.send(notice)
                     await loop.run_in_executor(self._thread, partial(delivered, notice.id, ok=ok))
