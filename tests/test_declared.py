@@ -22,6 +22,7 @@ from catalog.declared import Change, apply, read
 from catalog.models import Alias, Credential, Provider
 from catalog.services import open_credential, save_alias, save_provider
 from config import cli
+from core.secret import Secret
 from core.settings import load
 from installation import doctor
 from tenancy.models import Organization
@@ -322,6 +323,20 @@ def test_a_warning_does_not_fail(order: Order, mine: Organization, upstream: Ups
     code, found = diagnosis(order)
 
     assert (code, found["alias", "local"]) == (0, "model_not_listed")
+
+
+def test_what_cannot_be_listed_is_not_checked(
+    order: Order, mine: Organization, upstream: Upstream
+) -> None:
+    create_key(mine, "app")
+    url, secret = f"{upstream.url}/openai/v1", Secret(CREDENTIAL)
+    save_provider(mine, "azul", "azure-openai", base_url=url, credential=secret)
+    save_alias(mine, "despliegue", provider="azul", model="mi-despliegue")
+    upstream.always(listing("gpt-4.1"))
+
+    code, found = diagnosis(order)
+
+    assert (code, found["alias", "despliegue"]) == (0, "not_checked")
 
 
 def test_a_credential_that_does_not_open(
