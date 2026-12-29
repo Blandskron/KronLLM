@@ -4,7 +4,9 @@ Necesita ``uv sync --group contract``. No llama a ningún proveedor: comprueba *
 modelo real acepte una firma devuelta solo lo dirá una llamada real (P-04).
 """
 
+import os
 import re
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,7 @@ from providers.sse import decode
 pydantic = pytest.importorskip("pydantic", reason="sin el grupo contract")
 anthropic_types = pytest.importorskip("anthropic.types.message_create_params")
 openai = pytest.importorskip("openai")
+JAVASCRIPT = Path(__file__).with_name("javascript")
 openai_types = pytest.importorskip("openai.types.chat.completion_create_params")
 google_types = pytest.importorskip("google.genai.types")
 
@@ -230,14 +233,18 @@ def test_the_openai_sdk_does_not_pay_twice(serve: Any, upstream: Upstream) -> No
             assert len(upstream.requests) == sent
 
 
+def example(language: str) -> str:
+    manual = (Path(__file__).parent.parent / "docs/integrar.md").read_text(encoding="utf-8")
+    step = manual[manual.index("## 2. Preparar") : manual.index("## 3.")]
+    [found] = re.findall(rf"^```{language}\n(.*?)^```$", step, re.MULTILINE | re.DOTALL)
+    return str(found)
+
+
 @database
 def test_the_python_example_of_the_manual_works(
     serve: Any, upstream: Upstream, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """T1-15: el ejemplo de docs/integrar.md, tal cual, con sus tres variables."""
-    manual = (Path(__file__).parent.parent / "docs/integrar.md").read_text(encoding="utf-8")
-    step = manual[manual.index("## 2. Preparar") : manual.index("## 3.")]
-    [example] = re.findall(r"^```python\n(.*?)^```$", step, re.MULTILINE | re.DOTALL)
     ours = serve()
     monkeypatch.setenv("LLM_BASE_URL", f"http://127.0.0.1:{ours.port}/v1")
     monkeypatch.setenv("LLM_API_KEY", ours.key)
@@ -245,7 +252,39 @@ def test_the_python_example_of_the_manual_works(
     upstream.reply(chat("Hola"))
 
     names: dict[str, Any] = {}
-    exec(example, names)  # noqa: S102 - el manual es nuestro, y se ejecuta para probarlo
+    exec(example("python"), names)  # noqa: S102 - el manual es nuestro, y se ejecuta para probarlo
 
     assert names["answer"].choices[0].message.content == "Hola"
+    assert upstream.requests[-1].json()["model"] == "modelo-real"
+
+
+@database
+@pytest.mark.skipif(
+    not (JAVASCRIPT / "node_modules").is_dir(), reason="sin «npm ci» en tests/javascript"
+)
+def test_the_javascript_example_of_the_manual_works(
+    serve: Any, upstream: Upstream, tmp_path: Path
+) -> None:
+    """T1-15: el de docs/integrar.md, tal cual, con el SDK oficial de JavaScript."""
+    ours = serve()
+    upstream.reply(chat("Hola"))
+    # Junto a sus dependencias, que Node busca subiendo desde el archivo.
+    (tmp_path / "node_modules").symlink_to(JAVASCRIPT / "node_modules")
+    script = tmp_path / "ejemplo.mjs"
+    script.write_text(
+        example("javascript") + "console.log(answer.choices[0].message.content);\n",
+        encoding="utf-8",
+    )
+    variables = {
+        "LLM_BASE_URL": f"http://127.0.0.1:{ours.port}/v1",
+        "LLM_API_KEY": ours.key,
+        "LLM_MODEL": "asistente",
+    }
+    environment = {"PATH": os.environ.get("PATH", ""), **variables}
+
+    done = subprocess.run(
+        ["node", script], capture_output=True, encoding="utf-8", env=environment, check=False
+    )
+
+    assert (done.returncode, done.stdout) == (0, "Hola\n"), done.stderr
     assert upstream.requests[-1].json()["model"] == "modelo-real"

@@ -227,3 +227,6 @@ __marimo__/
 # Las del manual: docs/integrar.md#copia.
 /copias/
 /claves/
+
+# El SDK de JavaScript de las pruebas: se instala con «npm ci» desde su package-lock.json.
+/tests/javascript/node_modules/

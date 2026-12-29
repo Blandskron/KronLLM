@@ -71,6 +71,11 @@ jobs:
       - *checkout
       - *uv
       - run: uv sync --group contract
+      # El de JavaScript, para el ejemplo del manual: la versión y el hash, en su package-lock.json.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: npm ci --prefix tests/javascript --ignore-scripts --no-audit --no-fund
       - run: uv run --group contract pytest tests/test_contract.py
 
   # Toda la historia, no solo el último commit: borrar un secreto no lo retira.

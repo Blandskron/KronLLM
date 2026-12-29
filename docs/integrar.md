@@ -160,9 +160,23 @@ answer = client.chat.completions.create(
 )
 ```
 
+En JavaScript o TypeScript, con el paquete `openai`:
+
+```javascript
+import OpenAI from "openai";
+
+const client = new OpenAI({ baseURL: process.env.LLM_BASE_URL, apiKey: process.env.LLM_API_KEY });
+const answer = await client.chat.completions.create({
+  model: process.env.LLM_MODEL,
+  messages: [{ role: "user", content: "Hola" }],
+});
+```
+
+Los dos ejemplos se ejecutan en la CI contra KronLLM ([prueba](../tests/test_contract.py)).
+
 ### Dónde se cambia la dirección
 
-Comprobado en el repositorio de cada uno el 2026-12-26. Contra KronLLM solo se prueba el de Python, con el ejemplo de arriba ([prueba](../tests/test_contract.py)).
+Comprobado en el repositorio de cada uno el 2026-12-26. Contra KronLLM solo se prueban los de Python y JavaScript, con los ejemplos de arriba.
 
 | SDK | En el código | Por entorno |
 |---|---|---|
