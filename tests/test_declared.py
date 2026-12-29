@@ -20,7 +20,7 @@ from upstream import Reply, Upstream, error
 from access.keys import create_key, revoke_key
 from catalog.declared import Change, apply, read
 from catalog.models import Alias, Credential, Provider
-from catalog.services import open_credential, save_alias, save_provider
+from catalog.services import open_credential, published, save_alias, save_provider
 from config import cli
 from core.secret import Secret
 from core.settings import load
@@ -148,7 +148,8 @@ def test_an_alias_can_use_a_provider_registered_before(folder: Path, mine: Organ
 
     apply(mine, read(file))
 
-    assert Alias.objects.in_organization(mine).get(name="x").provider.name == "casa"
+    (destination,) = published(Alias.objects.in_organization(mine).get(name="x"))
+    assert destination.provider.name == "casa"
 
 
 def test_without_credential_file_the_stored_one_is_kept(
@@ -182,14 +183,52 @@ def test_an_alias_says_what_its_model_admits(
 
     order("apply")
     alias = Alias.objects.in_organization(empty).get(name="gpt-4.1")
-    assert alias.capabilities == {"tools": False, "context_window": 128000}
+    assert published(alias)[0].capabilities == {"tools": False, "context_window": 128000}
     assert "alias gpt-4.1: sin cambios" in order("apply")[1]
 
     file.write_text(GOOD + "tools = true\n", encoding="utf-8")
     assert "alias gpt-4.1: cambiado" in order("apply")[1]
     file.write_text(GOOD, encoding="utf-8")
     assert "alias gpt-4.1: cambiado" in order("apply")[1]
-    assert Alias.objects.in_organization(empty).get(name="gpt-4.1").capabilities == {}
+    assert published(Alias.objects.in_organization(empty).get(name="gpt-4.1"))[0].capabilities == {}
+
+
+def test_an_alias_with_several_destinations_and_its_revisions(
+    order: Order, folder: Path, empty: Organization
+) -> None:
+    """T3-01: en el archivo, y volver atrás desde la terminal."""
+    several = GOOD.replace(
+        'provider = "openai"\nmodel = "modelo-1"\n',
+        "destinations = [\n"
+        '  { provider = "propio", model = "m", tools = false },\n'
+        '  { provider = "openai", model = "modelo-1", priority = 2, weight = 3 },\n'
+        "]\n",
+    )
+    file = folder / "kronllm.toml"
+    order("apply")
+    file.write_text(several, encoding="utf-8")
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+    assert "alias gpt-4.1: sin cambios" in order("apply")[1]
+
+    code, output, _ = order("alias", "revisions", "gpt-4.1")
+    assert (code, output.splitlines()) == (
+        0,
+        [
+            "2 (en uso)",
+            "  propio/m priority=1 weight=1",
+            "  openai/modelo-1 priority=2 weight=3",
+            "1",
+            "  openai/modelo-1 priority=1 weight=1",
+        ],
+    )
+    code, output, _ = order("alias", "use", "gpt-4.1", "1")
+    assert (code, "usa la revisión 1" in output) == (0, True)
+    (only,) = published(Alias.objects.in_organization(empty).get(name="gpt-4.1"))
+    assert only.model == "modelo-1"
+    code, _, notice = order("alias", "use", "gpt-4.1", "7")
+    assert (code, "Tiene: 1, 2" in notice) == (1, True)
+    # El archivo manda: aplicarlo publica lo que dice.
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
 
 
 def test_a_mistake_leaves_everything_as_it_was(
@@ -240,6 +279,9 @@ PROVIDER = '[providers.x]\nkind = "openai-compatible"\nbase_url = "https://a.tes
             "alias «x»: tools es",
         ),
         (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\ncontext_window = 0', "mayor que"),
+        (f'{PROVIDER}[aliases.x]\ndestinations = "x"', "es una lista de destinos"),
+        (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\nallow_external = 1', "true o false"),
+        (f'{PROVIDER}[aliases.x]\ndestinations = [{{ provider = "x" }}]', "provider y model son"),
     ],
 )
 def test_a_wrong_file_is_explained_without_repeating_it(
@@ -361,6 +403,22 @@ def test_what_cannot_be_listed_is_not_checked(
     code, found = diagnosis(order)
 
     assert (code, found["alias", "despliegue"]) == (0, "not_checked")
+
+
+def test_each_destination_is_checked(order: Order, mine: Organization, upstream: Upstream) -> None:
+    """T3-01: basta un destino que su proveedor no lista para avisar."""
+    create_key(mine, "app")
+    destinations = [
+        {"provider": "nube", "model": "uno"},
+        {"provider": "casa", "model": "dos", "priority": 2},
+    ]
+    save_alias(mine, "doble", destinations=destinations)
+    upstream.always(listing("uno", "dos"))
+    assert diagnosis(order)[1]["alias", "doble"] == "ok"
+
+    upstream.always(listing("uno"))
+    _, output, _ = order("doctor")
+    assert "aviso  alias doble: «casa» no incluye ese modelo" in output
 
 
 def test_a_credential_that_does_not_open(

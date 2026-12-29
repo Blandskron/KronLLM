@@ -11,18 +11,23 @@ from typing import Any
 
 import pytest
 from django.db import IntegrityError, transaction
+from django.db import connection as database
+from django.db.migrations.executor import MigrationExecutor
 from simultaneous import simultaneous
 from upstream import Reply, Upstream, cut_stream, error, redirect, slow
 
 from catalog import connection, services
 from catalog.connection import Outcome, check_connection
-from catalog.models import Alias, Credential, Provider
+from catalog.models import Alias, Credential, Destination, Provider, Revision
 from catalog.services import (
     CatalogError,
     open_credential,
+    published,
     read_credential,
+    revisions,
     save_alias,
     save_provider,
+    use_revision,
 )
 from config import cli
 from core import master_key
@@ -191,8 +196,113 @@ def test_an_alias_leads_to_one_model_and_can_change(mine: Organization) -> None:
     again = save_alias(mine, "asistente", provider="otro", model="hf.co/x/y:Q4_K_M")
 
     assert first.pk == again.pk
-    found = Alias.objects.in_organization(mine).select_related("provider").get()
+    (found,) = published(Alias.objects.in_organization(mine).get())
     assert (found.provider.name, found.model) == ("otro", "hf.co/x/y:Q4_K_M")
+    assert Alias.objects.in_organization(mine).get().revision == 2
+
+
+def test_an_alias_can_lead_to_several_models(mine: Organization) -> None:
+    """T3-01: cada cambio publica una revisión, y se puede volver a una anterior."""
+    save_provider(mine, "a", "openai-compatible", base_url=URL)
+    save_provider(mine, "b", "openai-compatible", base_url=f"{URL}/b")
+    save_alias(mine, "x", provider="a", model="m")
+    several = [
+        {"provider": "a", "model": "m", "tools": False},
+        {"provider": "b", "model": "n", "priority": 2, "weight": 5},
+    ]
+    alias = save_alias(mine, "x", destinations=several)
+
+    first, second = published(alias)
+    assert (first.provider.name, first.priority, first.capabilities) == ("a", 1, {"tools": False})
+    assert (second.provider.name, second.model, second.priority, second.weight) == ("b", "n", 2, 5)
+    assert save_alias(mine, "x", destinations=several).revision == 2
+    assert [(n, current) for n, current, _ in revisions(mine, "x")] == [(2, True), (1, False)]
+
+    back = use_revision(mine, "x", 1)
+    assert (back.revision, [d.model for d in published(back)]) == (1, ["m"])
+    with pytest.raises(CatalogError, match="Tiene: 1, 2"):
+        use_revision(mine, "x", 3)
+    # Publicar otra vez lo mismo que la revisión 2 crea la 3: la historia no se reescribe.
+    assert save_alias(mine, "x", destinations=several).revision == 3
+
+
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_existing_aliases_keep_their_model_in_revision_one() -> None:
+    """T3-01: la migración no cambia adónde lleva ningún alias."""
+    before, after = [("catalog", "0003_capabilities")], [("catalog", "0004_destinations")]
+    executor = MigrationExecutor(database)
+    executor.migrate(before)
+    old = executor.loader.project_state(before).apps
+    organization = old.get_model("tenancy", "Organization").objects.get(slug="default")
+    provider = old.get_model("catalog", "Provider").objects.create(
+        organization=organization, name="p", kind="openai-compatible", base_url=URL
+    )
+    old.get_model("catalog", "Alias").objects.create(
+        organization=organization, name="a", provider=provider, model="m", capabilities={"x": 1}
+    )
+
+    executor = MigrationExecutor(database)
+    executor.migrate(after)
+    MigrationExecutor(database).migrate(MigrationExecutor(database).loader.graph.leaf_nodes())
+
+    alias = Alias.objects.across_organizations().get(name="a")
+    (only,) = published(alias)
+    assert (alias.revision, only.provider.name, only.model) == (1, "p", "m")
+    assert (only.priority, only.weight, only.capabilities) == (1, 1, {"x": 1})
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({}, "provider y model, o destinations"),
+        ({"destinations": []}, "al menos un destino"),
+        (
+            {"provider": "a", "model": "m", "destinations": [{"provider": "a", "model": "m"}]},
+            "van dentro de cada destino",
+        ),
+        ({"destinations": [{"provider": "a", "model": "m"}] * 2}, "destino repetido"),
+        ({"destinations": [{"provider": "a", "model": "m", "priority": 0}]}, "entre 1 y 100"),
+        ({"destinations": [{"provider": "a", "model": "m", "weight": 1001}]}, "entre 1 y 1000"),
+        ({"destinations": [{"provider": "a", "model": "m", "x": 1}]}, "no admite x"),
+        ({"destinations": [{"provider": "a"}]}, "provider y model son textos"),
+        ({"destinations": ["a"]}, "es una tabla"),
+        (
+            {
+                "destinations": [
+                    {"provider": "a", "model": "m"},
+                    {"provider": "b", "model": "m", "tools": 1},
+                ]
+            },
+            "destino 2: tools es true o false",
+        ),
+        ({"destinations": [{"provider": "nadie", "model": "m"}]}, "ningún proveedor"),
+    ],
+)
+def test_a_wrong_destination_is_explained(
+    mine: Organization, options: dict[str, Any], message: str
+) -> None:
+    save_provider(mine, "a", "openai-compatible", base_url=URL)
+    save_provider(mine, "b", "openai-compatible", base_url=f"{URL}/b")
+    with pytest.raises(CatalogError, match=message):
+        save_alias(mine, "x", **options)
+
+
+def test_mixing_local_and_external_is_declared(mine: Organization) -> None:
+    """ADR-10: un alias que puede salir de la red propia lo dice."""
+    save_provider(mine, "casa", "openai-compatible", base_url=URL, boundary="local")
+    save_provider(mine, "nube", "openai-compatible", base_url=f"{URL}/b")
+    both: list[dict[str, object]] = [
+        {"provider": "casa", "model": "m"},
+        {"provider": "nube", "model": "m", "priority": 2},
+    ]
+
+    with pytest.raises(CatalogError, match="allow_external = true"):
+        save_alias(mine, "x", destinations=both)
+    alias = save_alias(mine, "x", destinations=both, allow_external=True)
+    assert len(published(alias)) == 2
+    # Lo mismo sin permiso es otra revisión, y no se puede publicar.
+    with pytest.raises(CatalogError, match="allow_external"):
+        save_alias(mine, "x", destinations=both)
 
 
 @pytest.mark.parametrize(
@@ -233,10 +343,28 @@ def test_the_database_itself_enforces_the_rules(mine: Organization) -> None:
     for name in ("a", "A"):
         rejected(
             lambda name=name: Alias.objects.create(  # type: ignore[misc]
-                organization=mine, name=name, provider=provider
+                organization=mine, name=name
             )
         )
     rejected(provider.delete)
+    # T3-01: una revisión no se repite, ni un destino en ella, y prioridad y peso empiezan en 1.
+    alias = Alias.objects.in_organization(mine).get()
+    revision = Revision.objects.in_organization(mine).get()
+    rejected(lambda: Revision.objects.create(organization=mine, alias=alias, number=1))
+
+    def destination(model: str, priority: int = 1, weight: int = 1) -> Callable[[], object]:
+        return lambda: Destination.objects.create(
+            organization=mine,
+            revision=revision,
+            provider=provider,
+            model=model,
+            priority=priority,
+            weight=weight,
+        )
+
+    rejected(destination("m"))
+    rejected(destination("n", priority=0))
+    rejected(destination("n", weight=0))
 
 
 # --- Probar la conexión

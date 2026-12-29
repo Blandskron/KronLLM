@@ -142,6 +142,34 @@ def test_a_local_key_never_reaches_an_external_provider(
         time.sleep(0.2)
 
 
+def test_an_alias_with_several_destinations(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T3-01: el preferido si puede cumplirlo, con el permiso y la frontera de cada destino."""
+    save_provider(mine, "casa", "ollama", base_url=f"{upstream.url}/v1", boundary="local")
+    several = [
+        {"provider": "casa", "model": "llama", "tools": False},
+        {"provider": "nube", "model": "modelo-real", "priority": 2},
+    ]
+    save_alias(mine, "mixto", destinations=several, allow_external=True)
+    upstream.always(chat())
+    tools = [{"type": "function", "function": {"name": "f"}}]
+    client, local = serve(), serve(local_only=True)
+
+    assert client.ask("mixto").status == 200
+    assert client.ask("mixto", tools=tools).status == 200
+    assert [request.json()["model"] for request in upstream.requests] == ["llama", "modelo-real"]
+    # Una clave local no llega al destino externo: sin él, nadie admite herramientas.
+    refused = local.ask("mixto", tools=tools)
+    assert (refused.status, refused.error["code"]) == (400, "unsupported_capability")
+    assert local.ask("mixto").status == 200
+    assert len(upstream.requests) == 3
+    # Cada clave ve lo que admiten los destinos a los que llega, sin saber cuáles son.
+    shown = local.send("GET", "/v1/models/mixto").json()["capabilities"]
+    assert shown == {"tools": {"value": False, "source": "declared"}}
+    assert client.send("GET", "/v1/models/mixto").json()["capabilities"] == {}
+
+
 def test_another_organization_is_out_of_reach(
     serve: Serve, mine: Organization, upstream: Upstream
 ) -> None:
@@ -661,8 +689,9 @@ def test_a_rotation_that_ends_halfway_through_a_reading(
     monkeypatch.setattr(live, "cipher", late)
     routes = Reader().read()
     assert turns == [[True]]
-    route = routes.find(mine.pk, "asistente")
-    assert route is not None
+    found = routes.find(mine.pk, "asistente")
+    assert found is not None
+    (route,) = found.routes
     assert route.target is not None
     assert route.target.credential is not None
     assert route.target.credential.reveal() == CREDENTIAL

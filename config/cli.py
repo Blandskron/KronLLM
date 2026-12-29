@@ -216,6 +216,25 @@ def _revoke_key(identifier: str) -> None:
     print(f"Clave revocada: {row} ({row.name}).")
 
 
+def _revisions(name: str) -> None:
+    from catalog.services import revisions
+    from tenancy.services import default_organization
+
+    for number, current, lines in revisions(default_organization(), name):
+        print(f"{number}{' (en uso)' if current else ''}")
+        for line in lines:
+            print(f"  {line}")
+
+
+def _use_revision(name: str, number: int) -> None:
+    from catalog.services import use_revision
+    from tenancy.services import default_organization
+
+    use_revision(default_organization(), name, number)
+    # Se dice: el próximo «apply» publicará lo que diga el archivo, si es distinto.
+    print(f"{name} usa la revisión {number}. «kronllm apply» publicará la del archivo si difiere.")
+
+
 def _audit() -> None:
     import json
 
@@ -401,6 +420,17 @@ def _parser() -> argparse.ArgumentParser:
     action("list", "Enseña las claves, sin su secreto.")
     revoke = action("revoke", "Anula una clave en 5 segundos o menos.")
     revoke.add_argument("identifier", metavar="identificador", help="como kllm_…, de «keys list»")
+    aliases = order("alias", "Revisiones de un alias: cada «apply» que lo cambia publica una.")
+    steps = aliases.add_subparsers(dest="action", metavar="acción", required=True)
+
+    def step(name: str, text: str) -> argparse.ArgumentParser:
+        return steps.add_parser(name, help=text, description=text, allow_abbrev=False)
+
+    listed = step("revisions", "Enseña sus revisiones y sus destinos, la más nueva primero.")
+    listed.add_argument("name", metavar="alias")
+    use = step("use", "Vuelve a una revisión anterior, o a otra: las aplicaciones no se enteran.")
+    use.add_argument("name", metavar="alias")
+    use.add_argument("revision", type=int, metavar="revisión")
     return parser
 
 
@@ -440,6 +470,12 @@ def _run(options: argparse.Namespace) -> int:
                     _list_keys()
                 case "revoke":
                     _revoke_key(options.identifier)
+        case "alias":
+            match options.action:
+                case "revisions":
+                    _revisions(options.name)
+                case "use":
+                    _use_revision(options.name, options.revision)
     return 0
 
 
