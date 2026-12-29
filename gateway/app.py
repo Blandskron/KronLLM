@@ -793,8 +793,13 @@ def create_app(
     failing: Callable[[], Sequence[str]],
     private: frozenset[str] = frozenset(),
     limits: Limits = Limits(),
+    *,
+    worker: bool = True,
 ) -> FastAPI:
-    """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base."""
+    """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base.
+
+    Sin ``worker`` (papel ``gateway``), no envía avisos: los envía el proceso ``worker``.
+    """
     outbound, current = Outbound(private), snapshots()
     health = Shared(failing, "health")
     recorder = Recorder()
@@ -804,7 +809,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         recorder.start()
-        notifier.start()
+        if worker:
+            notifier.start()
         try:
             yield
         finally:

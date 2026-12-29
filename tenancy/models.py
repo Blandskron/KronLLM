@@ -72,3 +72,18 @@ class Project(OrganizationOwned):
 
     def __str__(self) -> str:
         return self.name
+
+
+class Lease(models.Model):
+    """Quién hace un trabajo único de la instancia, hasta cuándo (T5-01, ADR-16)."""
+
+    name = models.CharField("trabajo", max_length=32, primary_key=True)
+    holder = models.CharField("proceso", max_length=64)
+    expires_at = models.DateTimeField("caduca")
+
+    class Meta:
+        verbose_name = "arrendamiento"
+        verbose_name_plural = "arrendamientos"
+
+    def __str__(self) -> str:
+        return self.name
