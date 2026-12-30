@@ -751,6 +751,15 @@ Un contenedor y un volumen, en `127.0.0.1:8070`. Con más de un proceso que escr
 
 La imagen sigue la de KronIAM: multietapa, bases fijadas por digest, usuario sin privilegios, `--read-only`, `amd64` y `arm64` probadas por separado, SBOM y procedencia firmada. Un proxy delante **no debe acumular** la respuesta, o romperá el streaming.
 
+### Publicar
+
+Como en KronIAM: se publica la imagen que probó la CI, sin construir otra ([guion](../deploy/publish_image.py), [pruebas](../tests/test_publish.py)). Cada trabajo `image` de la CI guarda la suya, con su SBOM, durante 30 días.
+
+- **Solo a mano y desde `main`:** el flujo [Publicar la imagen](../.github/workflows/publish.yml) lo lanza el propietario, eligiendo registro (`docker.io` o `ghcr.io`) y etiqueta. Lanzarlo es su autorización. `estable` publica la versión de `pyproject.toml`, que no se podrá cambiar.
+- **Comprueba antes** que la ejecución de CI de ese commit pasó entera, y que cada imagen es de su arquitectura, de esa versión y de ese commit. Firma la procedencia con la identidad del flujo.
+- **La ficha de Docker Hub** sale de [dockerhub.md](dockerhub.md) con el flujo [Ficha de Docker Hub](../.github/workflows/dockerhub.yml), también a mano ([guion](../deploy/update_dockerhub.py)).
+- **Para los dos hace falta** el secreto `DOCKERHUB_TOKEN`, un token personal de Docker Hub con permiso «Read, Write, Delete», en el entorno `docker-hub` de GitHub.
+
 El puerto 8070 evita los que ya usan KronIAM y KronFlow (8000 a 8002, 8080, 8081 y 8090).
 
 ## Decisiones

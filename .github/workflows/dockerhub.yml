@@ -1,0 +1,36 @@
+# Pone la ficha de Docker Hub igual que docs/dockerhub.md (P-05). No publica imágenes, y ningún
+# otro flujo lo espera: si falla, las imágenes y las versiones salen igual. Solo a mano, como
+# todo lo que sale de este repositorio hacia fuera (AGENTS.md).
+name: Ficha de Docker Hub
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dockerhub
+
+jobs:
+  page:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: docker-hub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.8"
+      - env:
+          DOCKERHUB_USERNAME: blandskron
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::notice::Sin el secreto DOCKERHUB_TOKEN no se actualiza la ficha."
+            exit 0
+          fi
+          uv run --no-project --python 3.14 deploy/update_dockerhub.py

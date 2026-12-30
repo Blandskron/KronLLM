@@ -50,7 +50,7 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 |---|---|---|---|---|
 | T1-11 | Compose en Windows y macOS | — | El [Compose](compose.yaml), con su copia, ya se comprueba en Linux. Falta que arranque a la primera en Windows y macOS, con Ollama en el equipo o una clave de proveedor, y medir allí cuánto tarda | S |
 | T1-16 | Prueba con agentes | T1-11 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
-| T1-17 | Publicar la 0.1 | todas | Imagen firmada, SBOM y ficha de Docker Hub; pendientes P-01, P-03 y P-05 resueltos; autorización del propietario | S |
+| T1-17 | Publicar la 0.1 | todas | Autorizada por el propietario el 2026-12-30. Los flujos de publicación y de la ficha ya están; faltan P-01 y P-03, el token de Docker Hub para P-05 y lanzar los dos flujos desde `main` | S |
 
 **«En segundos» se mide, no se promete:** T1-11 mide lo que tarda KronLLM en estar listo y T1-16, lo que tarda el agente.
 

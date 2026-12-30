@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Publicación: la CI guarda la imagen probada de cada arquitectura con su SBOM, y dos flujos que solo lanza a mano el propietario la publican en Docker Hub o GitHub Packages con la procedencia firmada, y ponen la ficha de Docker Hub.
 - Consola en `/` del mismo puerto: crear al propietario con el código, entrar, y dar de alta proveedores, alias y claves, y ver el consumo, sin terminal. Con KronDesignSystem 0.2.1, claro u oscuro según el equipo, y sin JavaScript. `kronllm serve --role console` la sirve sola.
 - Réplicas: con `KRONLLM_VALKEY_URL`, varias réplicas de `kronllm serve` comparten en Valkey o Redis el ritmo, la concurrencia y los cortes. Sin él, una segunda réplica con la misma base no arranca y dice por qué. Si Valkey no responde, lo que tiene ritmo da 503 `unavailable`. Dependencia nueva: `redis`.
 - Trazas con OpenTelemetry: con `KRONLLM_OTLP_ENDPOINT`, cada petición es un tramo enviado al colector en OTLP/HTTP, hijo del `traceparent` de la aplicación, con sus intentos como eventos y sin contenido. Un colector caído no frena nada. Dependencias nuevas: `opentelemetry-api` y `opentelemetry-sdk`.
