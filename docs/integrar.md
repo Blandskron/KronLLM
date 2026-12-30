@@ -2,7 +2,7 @@
 
 Manual para el agente, o la persona, que conecta **otro** proyecto a KronLLM. Para cambiar KronLLM, lee [AGENTS.md](../AGENTS.md).
 
-> **Hoy funciona desde el repositorio, no desde la imagen publicada.** La `0.0.0`, que también es `latest`, solo responde a `--version` y `--help`. Con el código clonado puedes [ponerlo en marcha](#1-poner-en-marcha-kronllm) con Docker Compose, para desarrollar. Se ha probado con proveedores **simulados**, todavía con ninguno real: díselo al usuario, y no lo uses en producción antes de la [0.1](../ROADMAP.md#e1-un-agente-lo-integra).
+> **Este manual es el de la 0.1, y funciona desde el repositorio.** La imagen `0.0.0`, si es la que hay, solo responde a `--version` y `--help`. Con el código clonado puedes [ponerlo en marcha](#1-poner-en-marcha-kronllm) con Docker Compose, para desarrollar. Se ha probado con proveedores **simulados**, todavía con ninguno real: díselo al usuario, y no lo uses en producción, que llega con la [etapa 5](../ROADMAP.md#e5-producción).
 
 ## 0. Comprobar qué hay
 
@@ -12,8 +12,8 @@ docker run --rm blandskron/kronllm:latest --version
 
 | Responde | Qué hacer |
 |---|---|
-| `kronllm 0.0.0` | Usa el repositorio, como dice el paso 1. Si no puedes clonarlo, haz solo el paso 2, contra Ollama o el proveedor que ya use el proyecto |
-| `0.1.0` o posterior | Este manual se ha quedado antiguo: usa el de esa versión, que escribe `docker run --rm blandskron/kronllm:<versión> guide`, y su Compose, con `guide --compose` |
+| `kronllm 0.0.0` o `kronllm 0.1.0` | Usa el repositorio, como dice el paso 1. Si no puedes clonarlo, haz solo el paso 2, contra Ollama o el proveedor que ya use el proyecto |
+| `0.2.0` o posterior | Este manual se ha quedado antiguo: usa el de esa versión, que escribe `docker run --rm blandskron/kronllm:<versión> guide`, y su Compose, con `guide --compose` |
 
 ## 1. Poner en marcha KronLLM
 

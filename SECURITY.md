@@ -1,6 +1,6 @@
 # Seguridad
 
-KronLLM está en construcción: la única imagen publicada, `0.0.0`, es una muestra sin funciones, y nada debe usarse en producción.
+KronLLM está en construcción: la 0.1 solo se ha comprobado con proveedores simulados, la imagen `0.0.0` es una muestra sin funciones, y nada debe usarse en producción.
 
 ## Avisar de un fallo
 

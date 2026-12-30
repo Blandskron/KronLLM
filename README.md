@@ -2,7 +2,7 @@
 
 **Una sola puerta a los modelos de lenguaje para todos tus proyectos.** Open source, en tu propio servidor. Tu aplicación habla con KronLLM, y tú decides qué modelo responde: OpenAI, Groq, Ollama en tu equipo o cualquiera compatible.
 
-> **En construcción.** Ya funciona [desde este repositorio](docs/integrar.md#1-poner-en-marcha-kronllm), para probarlo en tu equipo, y solo se ha comprobado con proveedores simulados. La [imagen `0.0.0`](https://hub.docker.com/r/blandskron/kronllm) es una muestra que solo responde a `--version` y `--help`. La primera versión útil será la [0.1](ROADMAP.md#e1-un-agente-lo-integra).
+> **En construcción.** La 0.1 es la primera versión útil y funciona [desde este repositorio](docs/integrar.md#1-poner-en-marcha-kronllm), para probarlo en tu equipo. Solo se ha comprobado con proveedores simulados. Si en [Docker Hub](https://hub.docker.com/r/blandskron/kronllm) solo está la imagen `0.0.0`, es una muestra que solo responde a `--version` y `--help`.
 
 ## La idea
 
