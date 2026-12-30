@@ -35,7 +35,7 @@ from catalog.live import Route, Routes
 from core.logs import facts, note
 from core.net import Outbound, Timeouts
 from core.secret import Secret
-from gateway import attempt, chat_completions, embeddings
+from gateway import attempt, chat_completions, embeddings, tracing
 from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
 from gateway.idempotency import VALID, Found, Idempotency, Recording, fingerprint
@@ -43,6 +43,7 @@ from gateway.journal import CLIENT_CLOSED, SPENT, Journal
 from gateway.metrics import CONTENT_TYPE, Metrics, Served, allowed
 from gateway.notify import Notifier
 from gateway.snapshot import Shared, Snapshot, snapshots
+from gateway.tracing import Tracing
 from protocol.events import BlockDelta, BlockStart, Event, Finished
 from protocol.failure import Kind, UpstreamFailure
 from protocol.model import Call, Effect, Loss, Refusal, Stop, ToolCall
@@ -487,6 +488,7 @@ class _Gateway:
         spent.provider, spent.model = option.route.provider, option.route.model
         spent.attempts += 1
         note(attempts=spent.attempts)
+        tracing.attempt(spent.provider, spent.model, spent.attempts)
         return option
 
     def _went(self, tries: Tries, health: Health, *, ok: bool) -> None:
@@ -501,6 +503,7 @@ class _Gateway:
 
     async def _again(self, tries: Tries, failure: UpstreamFailure) -> bool:
         """Si se puede intentar otra vez, espera lo que toque y dice dónde (T3-02)."""
+        tracing.failed(failure.kind.value)
         if failure.kind in UNAVAILABLE:
             self._went(tries, Health.AVAILABILITY, ok=False)
         rule = retry.RULES[failure.kind]
@@ -832,12 +835,14 @@ def create_app(
     *,
     worker: bool = True,
     metrics_token: Secret[str] | None = None,
+    traces: Tracing | None = None,
 ) -> FastAPI:
     """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base.
 
     Sin ``worker`` (papel ``gateway``), no envía avisos: los envía el proceso ``worker``.
-    Sin ``metrics_token``, ``/metrics`` no existe.
+    Sin ``metrics_token``, ``/metrics`` no existe. Sin ``traces``, no hay trazas.
     """
+    traces = traces or Tracing(None)
     outbound, current = Outbound(private), snapshots()
     health = Shared(failing, "health")
     recorder = Recorder()
@@ -861,12 +866,12 @@ def create_app(
             # A la vez: si la base no responde, cada uno espera hasta 5 segundos.
             saved = asyncio.to_thread(recorder.close)
             closing = (current.close(), health.close(), gateway.close_budgets(), notifier.close())
-            await asyncio.gather(*closing, saved)
+            await asyncio.gather(*closing, saved, asyncio.to_thread(traces.close))
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)
     app.add_exception_handler(HTTPException, _no_route)
-    app.add_middleware(Journal, record=record, observe=metrics.http)
+    app.add_middleware(Journal, record=record, observe=metrics.http, tracing=traces)
     for method, path, handler in (
         ("GET", "/health/live", _live),
         ("GET", "/health/ready", _ready(health)),

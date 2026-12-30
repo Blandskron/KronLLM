@@ -23,6 +23,7 @@ from core import master_key
 from core.secret import Secret
 from core.settings import load
 from gateway.app import Limits, create_app
+from gateway.tracing import Tracing
 from installation.health import failing
 from tenancy.models import Organization
 from tenancy.services import default_organization
@@ -126,11 +127,15 @@ def a_server(mine: Organization, settings: Any) -> Iterator[Serve]:
     running = []
 
     def start(
-        limits: Limits | None = None, metrics_token: Secret[str] | None = None, **options: Any
+        limits: Limits | None = None,
+        metrics_token: Secret[str] | None = None,
+        traces: Tracing | None = None,
+        **options: Any,
     ) -> Client:
         _, key = create_key(mine, "app", **options)
         private = settings.KRONLLM.private_providers
-        app = create_app(failing, private, limits or Limits(), metrics_token=metrics_token)
+        chosen = limits or Limits()
+        app = create_app(failing, private, chosen, metrics_token=metrics_token, traces=traces)
         context = listening(app)
         running.append(context)
         return Client(context.__enter__(), key.reveal())

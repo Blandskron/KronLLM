@@ -20,6 +20,7 @@ PRIVATE_PROVIDERS = "KRONLLM_PRIVATE_PROVIDERS"
 KEEP_REQUESTS = "KRONLLM_KEEP_REQUESTS_DAYS"
 METRICS_TOKEN_FILE = "KRONLLM_METRICS_TOKEN_FILE"  # noqa: S105 (el nombre, no el token)
 MIN_TOKEN, MAX_TOKEN = 32, 256
+OTLP_ENDPOINT = "KRONLLM_OTLP_ENDPOINT"
 # T5-04: lo que dura el registro de cada petición, si no se dice otra cosa.
 KEEP_DAYS = 90
 MAX_KEEP_DAYS = 3650
@@ -31,6 +32,7 @@ KNOWN = {
     PRIVATE_PROVIDERS,
     KEEP_REQUESTS,
     METRICS_TOKEN_FILE,
+    OTLP_ENDPOINT,
 }
 HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
@@ -66,6 +68,8 @@ class Settings:
     keep_requests_days: int = KEEP_DAYS
     # T5-03: el archivo con el token que pide ``/metrics``. Sin él, no hay métricas.
     metrics_token_file: Path | None = None
+    # T5-03: la dirección base del colector de trazas, sin ``/v1/traces``. Sin ella, no hay trazas.
+    otlp_endpoint: str | None = None
 
 
 def _path(name: str, value: str) -> Path:
@@ -159,7 +163,26 @@ def load(environment: Mapping[str, str]) -> Settings:
         private_providers=_private_providers(environment.get(PRIVATE_PROVIDERS, "")),
         keep_requests_days=_days(environment.get(KEEP_REQUESTS)),
         metrics_token_file=_optional_path(METRICS_TOKEN_FILE, environment.get(METRICS_TOKEN_FILE)),
+        otlp_endpoint=_otlp_endpoint(environment.get(OTLP_ENDPOINT)),
     )
+
+
+def _otlp_endpoint(value: str | None) -> str | None:
+    if value is None:
+        return None
+    wrong = ConfigurationError(
+        f"{OTLP_ENDPOINT}: debe tener la forma http://servidor:4318, sin usuario ni parámetros"
+    )
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 (un puerto inválido lanza ValueError)
+    except ValueError:
+        raise wrong from None
+    if parts.scheme not in {"http", "https"} or not parts.hostname or "@" in parts.netloc:
+        raise wrong
+    if parts.query or parts.fragment:
+        raise wrong
+    return value.rstrip("/")
 
 
 def _optional_path(name: str, value: str | None) -> Path | None:
