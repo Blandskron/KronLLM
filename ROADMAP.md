@@ -92,10 +92,9 @@ Sin tareas pendientes: lo hecho está en el [CHANGELOG](CHANGELOG.md), a la espe
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T5-02 | Réplicas con Valkey o Redis | — | Límites y cortes compartidos; sin él, la segunda réplica no arranca y dice por qué | L |
 | T5-05 | Actualizar y recuperar | — | De la 0.1 a esta; de SQLite a PostgreSQL; restaurar en vacío | M |
-| T5-06 | Carga | T5-02 | Método, equipo y latencia añadida publicados | M |
-| T5-07 | Kubernetes | T5-02 | Manifiestos probados en CI; parar no corta un stream | M |
+| T5-06 | Carga | — | Método, equipo y latencia añadida publicados | M |
+| T5-07 | Kubernetes | — | Manifiestos probados en CI; parar no corta un stream | M |
 
 ## E6. Contrato estable
 

@@ -5,7 +5,8 @@ conexión, 5xx, tiempos agotados) y calidad (un 200 vacío, con final ``failed``
 pedido). Un rechazo, un 400, un final por longitud o una cancelación no cuentan.
 
 Una sola clave no abre un corte para las demás: si todos los fallos seguidos vienen de una, el corte
-es solo suyo. En memoria de cada proceso; con varias réplicas, T5-02 los compartirá.
+es solo suyo. En memoria de este proceso; con varias réplicas, ``routing.shared`` los lleva
+a Valkey.
 """
 
 import json

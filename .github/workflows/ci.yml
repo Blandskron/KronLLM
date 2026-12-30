@@ -42,7 +42,7 @@ jobs:
       - run: uv build
       - run: uv run python tests/check_dist.py dist
 
-  # La misma suite en el motor de producción (ADR-03).
+  # La misma suite en el motor de producción (ADR-03), con Valkey para las réplicas (T5-02).
   postgresql:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -56,12 +56,19 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      valkey:
+        image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - *checkout
       - *uv
       - run: uv run pytest
         env:
           KRONLLM_TEST_DATABASE_URL: postgresql://postgres@localhost/postgres
+          KRONLLM_TEST_VALKEY_URL: redis://localhost:6379/0
 
   # Los SDK oficiales juzgan lo que enviamos y leen lo que respondemos. No llama a ningún proveedor.
   contract:

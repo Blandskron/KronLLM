@@ -74,6 +74,7 @@ Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre
 | `KRONLLM_PUBLIC_URL` | Dirección con la que se abre la consola, como `https://llm.example.com`. Con `https`, las cookies exigen conexión cifrada. Sin ella, la consola solo se podrá abrir desde el propio equipo |
 | `KRONLLM_PRIVATE_PROVIDERS` | Modelos en tu propia red, como `ollama:11434,10.0.0.5:8000`. Sin ella, solo se sale a Internet |
 | `KRONLLM_KEEP_REQUESTS_DAYS` | Días que se guarda el registro de cada petición, de 1 a 3650. Sin ella, 90. [Retención](#retención) |
+| `KRONLLM_VALKEY_URL` | `redis://servidor:6379/0` o `rediss://`, con contraseña si hace falta. Obligatoria con más de una réplica de `gateway`. [Réplicas](#réplicas) |
 | `KRONLLM_OTLP_ENDPOINT` | Dirección base del colector de trazas, como `http://otel:4318`; KronLLM añade `/v1/traces`. Sin ella, no hay trazas. [Trazas](#trazas) |
 | `KRONLLM_METRICS_TOKEN_FILE` | Archivo con el token que pide `/metrics`, de 32 a 256 caracteres sin espacios. Sin ella, no hay métricas. [Métricas](#métricas) |
 
@@ -214,7 +215,7 @@ Con ellas entra una aplicación ([código](../access/keys.py), [pruebas](../test
 - **Sin `--alias` vale para todos,** también los que se creen después. Sin `--days` no caduca.
 - **Con `--local`, nada sale de tu red por ningún alias** ([ADR-10](#adr-10), [pruebas](../tests/test_server.py)). Se mira la frontera del destino en cada petición y al listar: un alias externo responde como uno que no existe, aunque la clave lo nombre. Si un proveedor pasa a `external`, deja de llegar en 5 segundos como mucho.
 - **Cambiarla sin cortes:** crea otra con el mismo nombre, ponla en la aplicación y revoca la anterior.
-- **Ritmo** ([código](../routing/pace.py), [pruebas](../tests/test_pace.py)): `--per-minute` es un cubo de fichas, que deja gastar de golpe lo ahorrado en el último minuto; `--at-once` cuenta lo que está en curso, un stream mientras dura. Pasarse da 429 `rate_limited` con `retry-after`, antes de leer el cuerpo. Un destino de un alias también admite `per_minute` y `at_once`: si va al límite se usa el siguiente, y sin ninguno, 429. En memoria de cada proceso, hasta T5-02.
+- **Ritmo** ([código](../routing/pace.py), [pruebas](../tests/test_pace.py)): `--per-minute` es un cubo de fichas, que deja gastar de golpe lo ahorrado en el último minuto; `--at-once` cuenta lo que está en curso, un stream mientras dura. Pasarse da 429 `rate_limited` con `retry-after`, antes de leer el cuerpo. Un destino de un alias también admite `per_minute` y `at_once`: si va al límite se usa el siguiente, y sin ninguno, 429. En memoria del proceso o, con varias réplicas, en [Valkey](#réplicas).
 - **Revocar tarda 5 segundos como mucho.** El servidor comprueba las claves en memoria y las relee cada 2. La caducidad se mira en cada petición.
 - **Sin base de datos** siguen valiendo las últimas claves leídas, y una revocación no llega hasta que vuelva.
 - **Una clave mala no explica por qué lo es:** desconocida, revocada y caducada responden igual.
@@ -494,18 +495,28 @@ Uno por despliegue. Cuenta por separado dos clases de fallo:
 - **Una sola clave no abre un corte para las demás:** bastaría un esquema imposible para dejar sin servicio a otra organización. Hacen falta fallos de varias claves; si vienen de una, el corte es solo suyo.
 - Un corte **desvía lo siguiente**; no repite lo ya cobrado.
 
-**Hoy** ([código](../routing/breaker.py), [pruebas](../tests/test_breaker.py)), en memoria de cada proceso:
+**Hoy** ([código](../routing/breaker.py), [pruebas](../tests/test_breaker.py)), en memoria del proceso o, con varias réplicas, en [Valkey](#réplicas):
 
 - **Se abre** con 5 fallos seguidos de una clase, contados una vez por petición y destino: los reintentos no los multiplican. Dura 30 segundos; después pasa una sola petición de prueba. Si va bien, se cierra; si falla, otra pausa.
 - **Por destino:** organización, proveedor y modelo. Lo comparten los alias que llevan al mismo.
 - **De una sola clave,** el corte es solo suyo; las demás siguen llegando.
 - **Calidad:** una respuesta sin texto ni llamadas, o con final `failed`. Si se pidió JSON, que no sea un objeto o que le falte un campo de `required`. Del esquema solo se mira eso, y en streaming no se mira.
 - **Si todos los destinos de un alias están cortados,** 503 `provider_paused`, con `retry-after` hasta la próxima prueba. Nada llega al proveedor.
-- **Con varias réplicas** cada una lleva los suyos, hasta T5-02.
+
+### Réplicas
+
+Con `KRONLLM_VALKEY_URL`, varias réplicas de `gateway` comparten el ritmo, la concurrencia y los cortes, en Valkey o Redis ([código](../core/valkey.py), [reparto](../routing/shared.py), [pruebas](../tests/test_valkey.py)). Se comportan como una sola.
+
+- **Sin él, la segunda réplica no arranca:** la que atiende tiene una fila con arrendamiento en la base, y otra con la misma base se detiene diciendo que falta `KRONLLM_VALKEY_URL` ([código](../gateway/replica.py)). El mismo equipo con el mismo puerto la vuelve a tomar al reiniciarse.
+- **Cada operación es un guion Lua,** con el reloj de Valkey: sin carreras entre réplicas ni relojes que coincidan.
+- **Un hueco de concurrencia caduca solo** al cumplirse el plazo total de una petición más un minuto, si la réplica que lo tenía muere sin liberarlo.
+- **Sin nada legible:** las claves son huellas SHA-256 de lo que identifican. Ni claves de API, ni organizaciones, ni contenido.
+- **Si Valkey no responde,** una clave o un destino con ritmo da 503 `unavailable`: aplicarlo por réplica sería multiplicarlo. Los cortes dejan pasar y no cuentan. Al arrancar, sin Valkey, `serve` se detiene.
+- **Probado** con Valkey 9.2 en la CI y con Redis 7 en local.
 
 ### Duplicados
 
-Con `Idempotency-Key` ([código](../gateway/idempotency.py), [pruebas](../tests/test_idempotency.py)), en memoria de cada proceso hasta T5-02:
+Con `Idempotency-Key` ([código](../gateway/idempotency.py), [pruebas](../tests/test_idempotency.py)), en memoria de cada proceso, también con varias réplicas: compartirlo guardaría respuestas fuera del proceso ([ADR-12](#adr-12)). Con varias, la misma clave repetida en dos réplicas puede llegar dos veces al proveedor.
 
 - **La clave** es la clave de API, la ruta y la cabecera. El cuerpo se compara por su huella SHA-256, sin importar el orden de los campos.
 - **La primera** va al proveedor; las que llegan mientras tanto esperan, hasta el tiempo límite total, y reciben la misma respuesta, también un stream entero, con `idempotent-replayed: true`. Si pasa el tiempo, 409 `idempotency_in_progress`.
@@ -759,11 +770,12 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 
 ### ADR-04
 
-**Redis o Valkey solo con varias réplicas de `gateway`.** Hasta entonces, límites y cortes viven en memoria y los presupuestos en la base.
+**Redis o Valkey solo con varias réplicas de `gateway`.** Con una, límites y cortes viven en memoria; con varias, en Valkey ([réplicas](#réplicas)). Los presupuestos, siempre en la base.
 
 - **Porque** un solo proceso no necesita compartir nada. Obligar a instalarlo duplica los servicios de quien empieza.
 - **Consecuencia:** arrancar una segunda réplica sin él **falla con una explicación**. No se aplican límites multiplicados en silencio.
 - **Los presupuestos siempre van a la base:** son dinero y deben sobrevivir a un reinicio.
+- **Su cliente no pasa por la salida protegida** de los proveedores: la dirección la elige quien instala, como la de la base, no una petición. Solo [core/valkey.py](../core/valkey.py) lo importa.
 
 ### ADR-05
 

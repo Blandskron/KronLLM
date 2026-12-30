@@ -21,6 +21,7 @@ KEEP_REQUESTS = "KRONLLM_KEEP_REQUESTS_DAYS"
 METRICS_TOKEN_FILE = "KRONLLM_METRICS_TOKEN_FILE"  # noqa: S105 (el nombre, no el token)
 MIN_TOKEN, MAX_TOKEN = 32, 256
 OTLP_ENDPOINT = "KRONLLM_OTLP_ENDPOINT"
+VALKEY_URL = "KRONLLM_VALKEY_URL"
 # T5-04: lo que dura el registro de cada petición, si no se dice otra cosa.
 KEEP_DAYS = 90
 MAX_KEEP_DAYS = 3650
@@ -33,6 +34,7 @@ KNOWN = {
     KEEP_REQUESTS,
     METRICS_TOKEN_FILE,
     OTLP_ENDPOINT,
+    VALKEY_URL,
 }
 HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
@@ -70,6 +72,9 @@ class Settings:
     metrics_token_file: Path | None = None
     # T5-03: la dirección base del colector de trazas, sin ``/v1/traces``. Sin ella, no hay trazas.
     otlp_endpoint: str | None = None
+    # T5-02: con varias réplicas de ``gateway``, dónde comparten ritmo y cortes. Puede llevar
+    # contraseña, así que es un secreto.
+    valkey_url: Secret[str] | None = None
 
 
 def _path(name: str, value: str) -> Path:
@@ -164,7 +169,28 @@ def load(environment: Mapping[str, str]) -> Settings:
         keep_requests_days=_days(environment.get(KEEP_REQUESTS)),
         metrics_token_file=_optional_path(METRICS_TOKEN_FILE, environment.get(METRICS_TOKEN_FILE)),
         otlp_endpoint=_otlp_endpoint(environment.get(OTLP_ENDPOINT)),
+        valkey_url=_valkey_url(environment.get(VALKEY_URL)),
     )
+
+
+def _valkey_url(value: str | None) -> Secret[str] | None:
+    if value is None:
+        return None
+    # El mensaje no repite el valor: puede llevar la contraseña.
+    wrong = ConfigurationError(
+        f"{VALKEY_URL}: debe tener la forma redis://servidor:6379/0 o rediss://, con la"
+        " contraseña si hace falta"
+    )
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 (un puerto inválido lanza ValueError)
+    except ValueError:
+        raise wrong from None
+    if parts.scheme not in {"redis", "rediss"} or not parts.hostname:
+        raise wrong
+    if parts.path not in {"", "/"} and not parts.path[1:].isdecimal():
+        raise wrong
+    return Secret(value)
 
 
 def _otlp_endpoint(value: str | None) -> str | None:

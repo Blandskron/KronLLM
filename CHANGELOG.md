@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Réplicas: con `KRONLLM_VALKEY_URL`, varias réplicas de `kronllm serve` comparten en Valkey o Redis el ritmo, la concurrencia y los cortes. Sin él, una segunda réplica con la misma base no arranca y dice por qué. Si Valkey no responde, lo que tiene ritmo da 503 `unavailable`. Dependencia nueva: `redis`.
 - Trazas con OpenTelemetry: con `KRONLLM_OTLP_ENDPOINT`, cada petición es un tramo enviado al colector en OTLP/HTTP, hijo del `traceparent` de la aplicación, con sus intentos como eventos y sin contenido. Un colector caído no frena nada. Dependencias nuevas: `opentelemetry-api` y `opentelemetry-sdk`.
 - Métricas para Prometheus en `/metrics`: peticiones, intentos, tokens, duración, primer token y consumo pendiente, con etiquetas acotadas y sin contenido. Solo existen con `KRONLLM_METRICS_TOKEN_FILE`, y piden ese token como `Bearer`.
 - Catálogo de modelos: KronLLM sabe, sin declararlo, el contexto, la salida máxima y lo que admiten los modelos más usados de Anthropic, OpenAI, DeepSeek y Mistral, leídos en la documentación de cada proveedor el 2026-12-30. `/v1/models` los enseña con `source: "catalog"`, la página y la fecha. Lo que declara `kronllm.toml` sigue mandando.
