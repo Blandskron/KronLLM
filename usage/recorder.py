@@ -153,6 +153,11 @@ class Recorder:
         """No cabe más: aceptar otra petición sería gastar sin poder contarlo."""
         return len(self._pending) >= CAPACITY
 
+    @property
+    def pending(self) -> int:
+        """Las que esperan a la base, para las métricas."""
+        return len(self._pending)
+
     def start(self) -> None:
         self._thread.start()
 

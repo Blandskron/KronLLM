@@ -75,6 +75,8 @@ ROUTES = [
 ]
 # Sin clave. Añadir una exige decidir aquí que puede verla cualquiera.
 OPEN = [("GET", "/health/live"), ("GET", "/health/ready")]
+# Con su propio token, y solo si se configura (T5-03).
+METRICS = ("GET", "/metrics")
 
 
 def test_every_route_needs_a_key(serve: Serve, upstream: Upstream) -> None:
@@ -82,7 +84,7 @@ def test_every_route_needs_a_key(serve: Serve, upstream: Upstream) -> None:
     app = create_app(failing)
     declared = {(m, r.path) for r in app.routes for m in getattr(r, "methods", ())}  # type: ignore[attr-defined]
     known = {(m, path.replace("asistente", "{alias}")) for m, path in ROUTES}
-    assert declared == known | set(OPEN)
+    assert declared == known | set(OPEN) | {METRICS}
 
     other = client.key[:-1] + ("a" if client.key[-1] != "a" else "b")
     for method, path in ROUTES:

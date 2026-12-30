@@ -489,6 +489,7 @@ def _serve(host: str, port: int, *, migrate: bool, role: str = "all") -> None:
 
     from config.server import listen
     from core import logs, master_key
+    from core.settings import read_metrics_token
     from gateway.app import create_app
     from installation.health import failing
     from installation.services import is_migrated, prepare
@@ -512,7 +513,11 @@ def _serve(host: str, port: int, *, migrate: bool, role: str = "all") -> None:
         with suppress(KeyboardInterrupt):
             asyncio.run(work(settings.KRONLLM.private_providers))
         return
-    app = create_app(failing, settings.KRONLLM.private_providers, worker=role == "all")
+    chosen = settings.KRONLLM
+    token = (
+        None if chosen.metrics_token_file is None else read_metrics_token(chosen.metrics_token_file)
+    )
+    app = create_app(failing, chosen.private_providers, worker=role == "all", metrics_token=token)
     server = uvicorn.Server(listen(app, host, port))
     where = f"[{host}]" if ":" in host else host
     print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)

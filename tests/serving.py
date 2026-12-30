@@ -125,9 +125,12 @@ type Serve = Callable[..., Client]
 def a_server(mine: Organization, settings: Any) -> Iterator[Serve]:
     running = []
 
-    def start(limits: Limits | None = None, **options: Any) -> Client:
+    def start(
+        limits: Limits | None = None, metrics_token: Secret[str] | None = None, **options: Any
+    ) -> Client:
         _, key = create_key(mine, "app", **options)
-        app = create_app(failing, settings.KRONLLM.private_providers, limits or Limits())
+        private = settings.KRONLLM.private_providers
+        app = create_app(failing, private, limits or Limits(), metrics_token=metrics_token)
         context = listening(app)
         running.append(context)
         return Client(context.__enter__(), key.reveal())

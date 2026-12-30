@@ -34,11 +34,13 @@ from access.keys import Caller
 from catalog.live import Route, Routes
 from core.logs import facts, note
 from core.net import Outbound, Timeouts
+from core.secret import Secret
 from gateway import attempt, chat_completions, embeddings
 from gateway.attempt import CannotExpress
 from gateway.errors import NO_RETRY, ApiError, describe
 from gateway.idempotency import VALID, Found, Idempotency, Recording, fingerprint
 from gateway.journal import CLIENT_CLOSED, SPENT, Journal
+from gateway.metrics import CONTENT_TYPE, Metrics, Served, allowed
 from gateway.notify import Notifier
 from gateway.snapshot import Shared, Snapshot, snapshots
 from protocol.events import BlockDelta, BlockStart, Event, Finished
@@ -53,7 +55,7 @@ from routing.breaker import UNAVAILABLE, Breakers, Health, useful
 from routing.order import order
 from routing.pace import Pace
 from usage.budgets import DEFAULT_OUTPUT, Budgets, close_connection, most, reserve_in_thread
-from usage.recorder import Recorder, Spent
+from usage.recorder import Ended, Recorder, Spent
 
 BEARER = re.compile(r"Bearer +(\S+)", re.IGNORECASE)
 NO_STORE = {"cache-control": "no-store"}
@@ -789,20 +791,62 @@ def _ready(failing: Shared[Sequence[str]]) -> Handler:
     return endpoint
 
 
+def _metrics(metrics: Metrics, recorder: Recorder, token: Secret[str] | None) -> Handler:
+    may = allowed(token)
+
+    async def endpoint(request: Request) -> Response:
+        if token is None:
+            raise ApiError(404, "not_found", "esa ruta no existe")
+        if not may(request.headers.get("authorization")):
+            text = "falta el token de métricas: Authorization: Bearer …"
+            raise ApiError(
+                401, "invalid_metrics_token", text, headers={"www-authenticate": "Bearer"}
+            )
+        body = metrics.render(recorder.pending).encode()
+        return Response(body, 200, NO_STORE, CONTENT_TYPE)
+
+    return endpoint
+
+
+def _served(spent: Spent, ended: Ended) -> Served:
+    first = ended.first_ms if spent.stream else None
+    return Served(
+        spent.kind,
+        spent.alias,
+        spent.provider,
+        spent.model,
+        ended.status,
+        ended.code,
+        ended.duration_ms / 1000,
+        None if first is None else first / 1000,
+        spent.attempts,
+        spent.usage.input,
+        spent.usage.output,
+    )
+
+
 def create_app(
     failing: Callable[[], Sequence[str]],
     private: frozenset[str] = frozenset(),
     limits: Limits = Limits(),
     *,
     worker: bool = True,
+    metrics_token: Secret[str] | None = None,
 ) -> FastAPI:
     """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base.
 
     Sin ``worker`` (papel ``gateway``), no envía avisos: los envía el proceso ``worker``.
+    Sin ``metrics_token``, ``/metrics`` no existe.
     """
     outbound, current = Outbound(private), snapshots()
     health = Shared(failing, "health")
     recorder = Recorder()
+    metrics = Metrics()
+
+    def record(spent: Spent, ended: Ended) -> None:
+        recorder.add(spent, ended)
+        metrics.served(_served(spent, ended))
+
     gateway = _Gateway(current, recorder, outbound, limits)
     notifier = Notifier(outbound)
 
@@ -822,10 +866,11 @@ def create_app(
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)
     app.add_exception_handler(HTTPException, _no_route)
-    app.add_middleware(Journal, record=recorder.add)
+    app.add_middleware(Journal, record=record, observe=metrics.http)
     for method, path, handler in (
         ("GET", "/health/live", _live),
         ("GET", "/health/ready", _ready(health)),
+        ("GET", "/metrics", _metrics(metrics, recorder, metrics_token)),
         ("GET", "/v1/models", gateway.models),
         ("GET", "/v1/models/{alias}", gateway.model),
         ("POST", "/v1/chat/completions", gateway.chat),
