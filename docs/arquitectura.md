@@ -59,7 +59,7 @@ Cada uno es una carpeta en la raíz, como en KronIAM. Las dependencias van en un
 | `console` | Plano de control: pantallas | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 | `api` | Plano de control: API de administración | `core`, `audit`, `tenancy`, `access`, `catalog`, `usage`, `installation` |
 
-`config` compone la aplicación y ningún módulo lo importa. Hoy no existen todavía `routing`, `console` ni `api`.
+`config` compone la aplicación y ningún módulo lo importa.
 
 Los módulos **puros** solo dependen entre sí: ni directa ni indirectamente llegan a un framework web o a la base de datos.
 
@@ -154,7 +154,7 @@ En `/` del mismo puerto: proveedores, alias, claves y consumo, sin terminal ([c�
 | `/usage/` | Consumo por alias de 30 días, con su costo |
 
 - **Los mismos servicios que la terminal,** así que valen las mismas reglas. La auditoría dice `console` y el identificador de la cuenta en `by`.
-- **Permisos:** cada página pide el de su [rol](#roles-y-permisos); quien no lo tiene, 403. El propietario ve la organización por defecto y los demás, la primera de la que son miembros: elegir entre varias llega con T4-08.
+- **Permisos:** cada página pide el de su [rol](#roles-y-permisos); quien no lo tiene, 403. El propietario ve la organización por defecto y los demás, la primera de la que son miembros. Elegir entre varias ya se puede por la [API de administración](#api-de-administración); en la consola, todavía no.
 - **Sin JavaScript** y con una política de contenido que no deja cargar nada de fuera ni nada en línea. Las páginas no se guardan en caché; los archivos de KronDesignSystem, sí, con la versión en la dirección.
 - **Nada secreto vuelve:** una credencial no se enseña nunca, ni tras un error, y una clave de API solo en la respuesta que la crea.
 - **KronDesignSystem es una copia** de `core.css`, la marca y las dos fuentes, con su suma ([lista](../console/assets.py)): no se sirve otra cosa. El 2026-12-30 eran idénticos en npm y en la versión de GitHub.
@@ -257,7 +257,7 @@ Cada organización ve solo lo suyo: proveedores, alias, claves, precios, roles, 
 
 - **`--org` va antes de la orden** y vale para todas las que miran datos: `apply`, `doctor`, `keys`, `alias`, `usage`, `prices`, `members` y `projects`.
 - **La prueba de cruce** llena dos organizaciones y comprueba que ninguna ruta de `/v1` ni ningún listado de la terminal enseña lo de la otra.
-- **Quién puede crear organizaciones:** quien ejecuta órdenes en el servidor. Con la consola, el propietario (T4-08).
+- **Quién puede crear organizaciones:** quien ejecuta órdenes en el servidor. Desde la consola o la API, todavía nadie.
 
 ### Mínimos
 
@@ -295,7 +295,7 @@ Todo el plano de control pregunta a una sola decisión, `allowed(quién, permiso
 - **El propietario de la instancia no es un rol:** lo da solo la instalación y lo tiene todo, en todas. Ningún rol de organización llega a la instancia, y nada de fuera lo concede.
 - **La terminal puede todo,** como hasta ahora: quien ejecuta órdenes en el servidor ya controla la instancia.
 - **Cada cambio se audita** con quién lo hizo (`terminal` o su cuenta) y sin correos.
-- **Hoy solo las cuentas locales tienen rol,** y la única que se crea es la del propietario. Las del equipo llegan con OpenID Connect (T4-03), y la consola y la API de administración (T4-08) preguntarán aquí.
+- **Hoy solo las cuentas locales tienen rol,** y la única que se crea es la del propietario. Las del equipo llegan con OpenID Connect (T4-03). La consola y la API de administración ya preguntan aquí.
 
 ## Una petición
 
@@ -342,7 +342,7 @@ sequenceDiagram
 |---|---|---|
 | `/v1/models`, `/v1/chat/completions`, `/v1/embeddings` | Aplicaciones, con cualquier SDK de OpenAI | 0.1 |
 | `/health/live`, `/health/ready` | Operación | 0.1 |
-| `/api/v1/…` | Administrar por programa | 0.4 |
+| `/api/v1/…` | [Administrar por programa](#api-de-administración) | Ya |
 | `/metrics` | Operación, con su propio token | Ya |
 
 Los campos que admite el chat están en [integrar](integrar.md#3-ceñirse-al-contrato).
@@ -351,6 +351,31 @@ Los campos que admite el chat están en [integrar](integrar.md#3-ceñirse-al-con
 - **Errores** con la forma de OpenAI y códigos propios estables. Están en [integrar](integrar.md#rutas-y-errores). El texto original del proveedor no se reenvía: puede llevar datos de la cuenta.
 - **Los SDK de OpenAI repiten solos cualquier 5xx.** Lo que pudo cobrarse lleva `x-should-retry: false`, que el de Python respeta ([prueba](../tests/test_contract.py)).
 - **Cabeceras de respuesta:** hoy, `X-Request-Id`, `X-Correlation-Id` si se recibió uno válido y `X-KronLLM-Dropped-Params`. Llegarán `X-KronLLM-Model` y `X-KronLLM-Attempts`.
+
+### API de administración
+
+En `/api/v1`, servida con la consola: lo mismo que ella, por programa, y la auditoría con filtros y exportación ([código](../api/views.py), [pruebas](../tests/test_api.py)).
+
+| Ruta | Permiso | Hace |
+|---|---|---|
+| `GET /api/v1/organizations` | — | Las organizaciones que ves, con lo que puedes en cada una |
+| `GET …/{org}/providers` · `PUT …/providers/{nombre}` | ver · proveedores | Lista; crea o cambia, con `kind`, `base_url`, `boundary` y `credential` |
+| `POST …/providers/{nombre}/check` | proveedores | Prueba la conexión, que no cuesta |
+| `GET …/{org}/aliases` · `PUT …/aliases/{nombre}` | ver · alias | Lista; publica un destino con `provider` y `model` |
+| `GET`, `POST …/{org}/keys` · `POST …/keys/{id}/revoke` | ver · claves | Lista, crea (la clave solo en esa respuesta) y revoca |
+| `GET …/{org}/usage?days=30&by=alias` | consumo | Totales, también por `key`, `provider` o `project` |
+| `GET …/{org}/audit` | auditoría | Los hechos de esa organización |
+| `GET /api/v1/audit` | propietario | Toda la instancia; `organization=` acota |
+
+`…/{org}` es `/api/v1/organizations/{identificador}`; la organización por defecto es `default`.
+
+- **Se entra con un token de administración** de una persona, `Authorization: Bearer klat_…`, que se crea en la página API de la consola. Caduca a los 7, 30 o 90 días, se revoca allí y solo se guarda su huella. Puede lo que pueda su cuenta **en cada petición**: quitarle un rol se nota en la siguiente.
+- **Ni una clave de aplicación ni la sesión de la consola** abren `/api/v1` (ADR-07). Sin cookies no hay falsificación de peticiones que temer.
+- **Una organización que no ves no existe** para ti: 404, igual que una que no existe. Si la ves pero te falta el permiso, 403.
+- **Errores:** `{"error": {"code": …, "message": …}}`, con códigos estables: `invalid_admin_token`, `not_found`, `forbidden`, `invalid_json`, `invalid_field`, `invalid_parameter`, `invalid_provider`, `invalid_alias`, `invalid_key` y `method_not_allowed`.
+- **Auditoría:** `action`, `actor` y `target` exactos; `since` incluida y `until` excluida, en ISO 8601 y, sin zona, UTC. Del más antiguo al más reciente, de 100 en 100 (`limit` hasta 1000) y `after` con el `next` de la página anterior. `format=csv` o `jsonl` exporta todo lo que cumple los filtros; en CSV, una celda que empezaría por `=`, `+`, `-` o `@` lleva delante `'` para que una hoja de cálculo no la ejecute.
+- **Cada cambio** pasa por los mismos servicios que la terminal y la consola, con `api` y la cuenta en la auditoría.
+- **Lo que falta:** crear organizaciones, roles y mínimos, que siguen en la terminal, y el esquema OpenAPI.
 
 ### Parámetros no admitidos
 
@@ -663,13 +688,14 @@ Un proveedor caído nunca hace fallar `ready`: reiniciar no lo arregla. Muchas s
 | `alias.use` | Un alias pasa a otra revisión que ya existía |
 | `credential.set` | Se guarda una credencial. No dice cuál |
 | `api_key.create`, `api_key.revoke` | Con su parte pública |
+| `admin_token.create`, `admin_token.revoke` | Un token de la API de administración, con su parte pública y la cuenta. Son de la instancia: no salen en la auditoría de una organización |
 | `setup_code.issue`, `owner.create`, `owner.recover` | Con el identificador del propietario, no su correo |
 | `master_key.create`, `master_key.rotate`, `master_key.retire` | Con el identificador de la clave maestra |
 | `backup.restore` | Se restaura una copia. Con el identificador de la clave maestra que la abre |
 
 - **En la misma transacción que el cambio:** si no se puede anotar, no se cambia. El archivo de la clave maestra no es parte de la base: un corte justo al cambiarlo puede dejarlo sin su hecho.
 - **Solo se añade.** KronLLM no cambia ni borra un hecho; quien administra la base, sí podría.
-- **`actor`** es `terminal`, `setup_code` o, si nadie lo dijo, `unknown`. Quien ejecuta órdenes en el servidor no se identifica como persona.
+- **`actor`** es `terminal`, `setup_code`, `console`, `api` o, si nadie lo dijo, `unknown`. Con `console` y `api`, `details.by` es el identificador de la cuenta. Quien ejecuta órdenes en el servidor no se identifica como persona.
 - **No caduca** todavía, y cambiar la base a mano no deja rastro.
 
 ### Consumo
@@ -837,7 +863,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 **`/v1` compatible con OpenAI para las aplicaciones; `/api/v1` para administrar.**
 
 - **Porque** es lo que ya hablan los SDK, los frameworks y los proyectos Kron: no hay que aprender nada nuevo ni instalar una biblioteca propia.
-- **Una clave de aplicación nunca abre `/api/v1`**, aunque su dueño sea administrador.
+- **Una clave de aplicación nunca abre `/api/v1`**, aunque su dueño sea administrador: allí se entra con un token de administración de una persona, de otra familia (`klat_`).
 - **Aplazada** la API nativa, que diría ruta y costo: después de la 1.0, si alguien la pide.
 
 ### ADR-08

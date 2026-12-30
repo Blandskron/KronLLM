@@ -18,6 +18,7 @@
       <a href="/aliases/"{% if current == "aliases" %} aria-current="page"{% endif %}>Alias</a>
       <a href="/keys/"{% if current == "keys" %} aria-current="page"{% endif %}>Claves</a>
       {% if may_usage %}<a href="/usage/"{% if current == "usage" %} aria-current="page"{% endif %}>Consumo</a>{% endif %}
+      <a href="/tokens/"{% if current == "tokens" %} aria-current="page"{% endif %}>API</a>
     </nav>
     <form method="post" action="/logout/">
       {% csrf_token %}

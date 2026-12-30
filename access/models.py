@@ -166,3 +166,36 @@ class Policy(OrganizationOwned):
 
     def __str__(self) -> str:
         return str(self.project_id or self.organization_id)
+
+
+class AdminToken(models.Model):
+    """Con lo que una persona usa la API de administración (T4-08). Solo su huella (ADR-13).
+
+    No es de ninguna organización: puede lo que pueda su cuenta en cada petición, así que quitarle
+    un rol se nota en la siguiente. Siempre caduca.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="admin_tokens")
+    name = models.CharField("para qué", max_length=63)
+    # La parte pública del token.
+    identifier = models.CharField("identificador", max_length=12, unique=True, editable=False)
+    hash = models.CharField(max_length=64, editable=False)
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+    expires_at = models.DateTimeField("caduca")
+    revoked_at = models.DateTimeField("revocado", null=True, editable=False)
+    # Como mucho una escritura por minuto: basta para saber si se sigue usando.
+    used_at = models.DateTimeField("usado", null=True, editable=False)
+
+    class Meta:
+        verbose_name = "token de administración"
+        verbose_name_plural = "tokens de administración"
+
+    def __str__(self) -> str:
+        return f"klat_{self.identifier}"
+
+    @property
+    def state(self) -> str:
+        if self.revoked_at is not None:
+            return "revocado"
+        return "caducado" if self.expires_at <= timezone.now() else "activo"

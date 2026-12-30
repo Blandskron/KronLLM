@@ -18,6 +18,8 @@ class Actor(StrEnum):
     SETUP_CODE = "setup_code"
     # Una persona con sesión en la consola (T2-10). Cuál, lo dice ``by`` en los detalles.
     CONSOLE = "console"
+    # Una persona con un token de administración (T4-08). Cuál, lo dice ``by``.
+    API = "api"
     # Nadie dijo quién. Mejor eso que atribuirlo a quien no fue.
     UNKNOWN = "unknown"
 

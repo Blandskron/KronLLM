@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- API de administración en `/api/v1`: proveedores, alias, claves y consumo de cada organización que se ve, y la auditoría con filtros, páginas y exportación en CSV o JSONL. Se entra con un token de una persona, que se crea en la nueva página API de la consola, caduca y puede lo que pueda su cuenta en cada petición. Una clave de aplicación no sirve.
 - Publicación: la CI guarda la imagen probada de cada arquitectura con su SBOM, y dos flujos que solo lanza a mano el propietario la publican en Docker Hub o GitHub Packages con la procedencia firmada, y ponen la ficha de Docker Hub.
 - Consola en `/` del mismo puerto: crear al propietario con el código, entrar, y dar de alta proveedores, alias y claves, y ver el consumo, sin terminal. Con KronDesignSystem 0.2.1, claro u oscuro según el equipo, y sin JavaScript. `kronllm serve --role console` la sirve sola.
 - Réplicas: con `KRONLLM_VALKEY_URL`, varias réplicas de `kronllm serve` comparten en Valkey o Redis el ritmo, la concurrencia y los cortes. Sin él, una segunda réplica con la misma base no arranca y dice por qué. Si Valkey no responde, lo que tiene ritmo da 503 `unavailable`. Dependencia nueva: `redis`.
