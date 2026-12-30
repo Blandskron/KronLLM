@@ -73,7 +73,7 @@ MIDDLEWARE = [
     "console.security.Headers",
 ]
 LOGIN_URL = "/login/"
-ROOT_URLCONF = "console.urls"
+ROOT_URLCONF = "config.urls"
 # Las URL sin barra final no se redirigen: cada ruta tiene una forma.
 APPEND_SLASH = False
 TEMPLATES = [

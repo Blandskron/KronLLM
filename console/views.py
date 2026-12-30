@@ -23,6 +23,7 @@ from access.members import allowed
 from access.models import Membership, User
 from access.permissions import Permission
 from access.services import AccessError, InvalidCredentials, NewUser, log_in, log_out
+from access.tokens import LIFETIMES, create_token, list_tokens, revoke_token
 from audit.services import Actor, acting
 from catalog.connection import check_connection
 from catalog.models import Alias, Provider
@@ -50,7 +51,7 @@ def _page(request: HttpRequest, template: str, status: int = 200, **context: Any
 
 def _organization(user: User) -> Organization | None:
     """El propietario ve la organización por defecto; los demás, la primera de la que son
-    miembros. Elegir entre varias llega con la API de administración (T4-08)."""
+    miembros. Elegir entre varias, por ahora, solo por la API de administración."""
     if user.is_owner:
         return default_organization()
     membership = (
@@ -289,6 +290,40 @@ def keys(request: HttpRequest) -> HttpResponse:
         created=created,
         revoked=revoked,
         **context,
+    )
+
+
+@require_http_methods(["GET", "POST"])
+@_with(Permission.READ)
+def tokens(request: HttpRequest) -> HttpResponse:
+    """Los tokens de la API de administración de quien entra (T4-08). Solo los suyos: valen lo que
+    valga su cuenta, así que no hace falta otro permiso."""
+    user: User = request.user  # type: ignore[assignment]
+    status, error, created, revoked = 200, None, None, None
+    if request.method == "POST":
+        try:
+            if "revoke" in request.POST:
+                revoked = revoke_token(user, request.POST["revoke"]).name
+            else:
+                days = request.POST.get("days", "")
+                row, secret = create_token(
+                    user,
+                    request.POST.get("name", "").strip(),
+                    int(days) if days.isdecimal() else 0,
+                )
+                created = (row.name, secret.reveal())
+        except AccessError as problem:
+            status, error = 400, str(problem)
+    return _page(
+        request,
+        "tokens.html",
+        status,
+        rows=list_tokens(user),
+        lifetimes=LIFETIMES,
+        error=error,
+        created=created,
+        revoked=revoked,
+        **_context(request, "tokens"),
     )
 
 

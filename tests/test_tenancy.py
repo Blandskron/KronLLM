@@ -15,7 +15,7 @@ from django.db import IntegrityError, connection, models, transaction
 from django.db.models import ProtectedError
 from django.test.utils import CaptureQueriesContext
 
-from access.models import AttemptCounter, User
+from access.models import AdminToken, AttemptCounter, User
 from audit.models import AuditEvent
 from installation.models import Installation
 from tenancy.models import Lease, Organization, OrganizationOwned, Project
@@ -30,6 +30,7 @@ PLATFORM: set[type[models.Model]] = {
     Organization,
     User,  # una persona puede estar en varias; su lugar en cada una es un rol (Membership)
     Session,  # es de una persona
+    AdminToken,  # como la sesión: vale lo que valga su cuenta en cada organización
     AttemptCounter,  # cuenta antes de saber quién es
     Installation,  # de la instancia
     Lease,  # quién hace los trabajos de la instancia

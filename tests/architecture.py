@@ -35,6 +35,7 @@ PURE = {"core", "protocol", "providers", "routing"}
 EXTERNAL: dict[str, set[str]] = {
     "core": {"anyio", "cryptography", "httpcore2", "redis"},
     "access": {"django"},
+    "api": {"django"},
     "audit": {"django"},
     "catalog": {"django"},
     "config": {"django", "uvicorn"},

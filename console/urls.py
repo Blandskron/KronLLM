@@ -13,6 +13,7 @@ urlpatterns = [
     path("aliases/", views.aliases),
     path("keys/", views.keys),
     path("usage/", views.usage),
+    path("tokens/", views.tokens),
     path("kds/0.2.1/<path:path>", views.kds),
     # Con el papel ``console`` solo: con el plano de datos, las responde él.
     path("health/live", views.live),
