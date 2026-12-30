@@ -66,7 +66,6 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 | A-12 | Escalar de organización a plataforma | Nadie concede permisos que no tiene; los roles de plataforma no llegan de fuera. **Hecho** en la decisión y en los roles ([pruebas](tests/test_permissions.py)); la consola y la API de administración preguntan ahí ([pruebas](tests/test_api.py)); falta OIDC | 0.4 |
 | A-13 | Apropiarse de la instancia al arrancar | Sin usuario ni contraseña por defecto; código de un uso; un solo propietario aunque haya intentos simultáneos. **Hecho** en servicios y terminal ([pruebas](tests/test_installation.py)); falta la pantalla | 0.1 |
 | A-24 | Adivinar la contraseña o robar la sesión de la consola | Límite por cuenta y por dirección; misma respuesta exista o no la cuenta; identificador nuevo al entrar; caducidad fija; cookie sin acceso desde scripts. **Hecho** ([pruebas](tests/test_access.py)) | 0.1 |
-| A-25 | Usar la API de administración con una credencial robada o sin cuenta | Token de una persona, de otra familia que las claves de aplicación, que caduca a los 90 días como mucho, se guarda como huella y se compara en tiempo constante; vale lo que su cuenta en cada petición. Sin sesión ni cookies, así que sin CSRF. **Hecho** ([pruebas](tests/test_api.py)) | 0.4 |
 | A-14 | Dependencia, escáner o acción de CI maliciosa | Fijado por hash, digest y SHA; el escáner corre sin credenciales; publicación aparte, con identidad efímera y procedencia firmada | 0.0 |
 | A-15 | Caché que devuelve la respuesta de otro | Sin caché hasta después de la 1.0. Clave con organización, proyecto, permisos y parámetros; desactivada por defecto | 1.x |
 | A-16 | Respuesta del modelo que ejecuta código en la consola | El playground la muestra como texto; CSP sin scripts en línea | 0.4 |
@@ -78,6 +77,7 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 | A-22 | Dejar sin servicio a otros abriendo un corte a propósito | Un corte común exige fallos de varias claves ([cortes](docs/arquitectura.md#cortes)) | 0.3 |
 | A-23 | Una respuesta que saca datos por una dirección o una imagen | Dominios permitidos en la salida. Hasta entonces, la aplicación no debe cargar direcciones de un modelo | 1.x |
 | A-25 | Un agente que integra KronLLM filtra una clave en su respuesta, en el registro o en el repositorio | `keys create` escribe solo la clave, para redirigirla a un archivo (**hecho**, [prueba](tests/test_keys.py)); `kronllm.toml` dice dónde está cada credencial, rechaza la que se escriba dentro y no la repite en el error (**hecho**, [prueba](tests/test_declared.py)); el [manual](docs/integrar.md#4-reglas) lo prohíbe y lo comprueba al final | 0.1 |
+| A-26 | Usar la API de administración con una credencial robada o sin cuenta | Token de una persona, de otra familia que las claves de aplicación, que caduca a los 90 días como mucho, se guarda como huella y se compara en tiempo constante; vale lo que su cuenta en cada petición. Sin sesión ni cookies, así que sin CSRF. **Hecho** ([pruebas](tests/test_api.py)) | 0.4 |
 
 ### Pruebas que debe haber
 

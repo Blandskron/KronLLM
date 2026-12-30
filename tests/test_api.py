@@ -1,5 +1,5 @@
 """T4-08: la API de administración. Lo mismo que la consola, con un token de una persona, y la
-auditoría con filtros y exportación."""
+auditoría con filtros y exportación (SECURITY.md, A-12, A-18 y A-26)."""
 
 import csv
 import io
