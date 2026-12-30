@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro y, al final, por qué: las [decisiones](#decisiones) y los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas, auditoría, consumo y métricas. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md).
+Cómo se organiza KronLLM por dentro y, al final, por qué: las [decisiones](#decisiones) y los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas, auditoría, consumo, métricas y trazas. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -74,6 +74,7 @@ Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre
 | `KRONLLM_PUBLIC_URL` | Dirección con la que se abre la consola, como `https://llm.example.com`. Con `https`, las cookies exigen conexión cifrada. Sin ella, la consola solo se podrá abrir desde el propio equipo |
 | `KRONLLM_PRIVATE_PROVIDERS` | Modelos en tu propia red, como `ollama:11434,10.0.0.5:8000`. Sin ella, solo se sale a Internet |
 | `KRONLLM_KEEP_REQUESTS_DAYS` | Días que se guarda el registro de cada petición, de 1 a 3650. Sin ella, 90. [Retención](#retención) |
+| `KRONLLM_OTLP_ENDPOINT` | Dirección base del colector de trazas, como `http://otel:4318`; KronLLM añade `/v1/traces`. Sin ella, no hay trazas. [Trazas](#trazas) |
 | `KRONLLM_METRICS_TOKEN_FILE` | Archivo con el token que pide `/metrics`, de 32 a 256 caracteres sin espacios. Sin ella, no hay métricas. [Métricas](#métricas) |
 
 ### Clave maestra
@@ -689,9 +690,18 @@ El `worker` borra cada hora lo que ha pasado su plazo ([código](../usage/retent
 - **Sin dependencias nuevas:** el formato se escribe a mano. Los tokens que el proveedor no dio no se cuentan.
 - **Una lectura que va bien no deja línea** en el registro, como las sondas.
 
-### Lo que falta
+### Trazas
 
-- **Trazas,** con OpenTelemetry, que añade dependencias. Hacia un proveedor externo no se propagará `traceparent`, y un colector caído no frenará nada.
+Con `KRONLLM_OTLP_ENDPOINT`, cada petición es un tramo de OpenTelemetry enviado en OTLP/HTTP con JSON ([código](../gateway/tracing.py), [pruebas](../tests/test_tracing.py)). Usa `opentelemetry-api` y `opentelemetry-sdk`, sin los exportadores oficiales: el envío pasa por la [salida de red](#salida-de-red) como el de un proveedor.
+
+- **Un tramo por petición,** hijo del `traceparent` que mande la aplicación. Lleva la ruta, el estado, el código de error y, si llegó a un alias, alias, proveedor, modelo, intentos y tokens. Cada intento y cada fallo son eventos del tramo.
+- **Sin contenido:** nunca clave, usuario, organización ni mensajes. Solo se leen `traceparent` y `tracestate` de la petición.
+- **Hacia el proveedor no se propaga `traceparent`:** diría a un tercero cómo se organizan tus servicios.
+- **Un colector caído no frena nada.** Los tramos esperan en una cola de 2048 y se envían por lotes en otro hilo, una vez, con 2 segundos para conectar y 5 para responder. Lo que no cabe o no llega se pierde, y el registro lo avisa una vez por minuto como mucho.
+- **El colector puede estar en la red propia y sin TLS:** quien instala lo elige, como un proveedor de `KRONLLM_PRIVATE_PROVIDERS`. Solo esa dirección.
+- **Lo que falta:** cabeceras de autenticación para un colector externo y muestreo configurable. Hoy se guarda todo lo que la aplicación no marca como descartado.
+
+Formato comprobado el 2026-12-30 en la [especificación de OTLP](https://opentelemetry.io/docs/specs/otlp/) y la del [exportador](https://opentelemetry.io/docs/specs/otel/protocol/exporter/).
 
 ## Imagen y despliegue
 
