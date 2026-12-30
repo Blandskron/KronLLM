@@ -2,7 +2,9 @@
 
 Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el contrato; se dirá aquí.
 
-## Sin publicar
+## 0.1.0 (pendiente de publicar)
+
+La primera versión útil. La fecha se pone el día que se publique la imagen.
 
 - API de administración en `/api/v1`: proveedores, alias, claves y consumo de cada organización que se ve, y la auditoría con filtros, páginas y exportación en CSV o JSONL. Se entra con un token de una persona, que se crea en la nueva página API de la consola, caduca y puede lo que pueda su cuenta en cada petición. Una clave de aplicación no sirve.
 - Publicación: la CI guarda la imagen probada de cada arquitectura con su SBOM, y dos flujos que solo lanza a mano el propietario la publican en Docker Hub o GitHub Packages con la procedencia firmada, y ponen la ficha de Docker Hub.
