@@ -1,6 +1,6 @@
 # Arquitectura
 
-Cómo se organiza KronLLM por dentro y, al final, por qué: las [decisiones](#decisiones) y los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas, auditoría y consumo. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md).
+Cómo se organiza KronLLM por dentro y, al final, por qué: las [decisiones](#decisiones) y los [hechos de los proveedores](#hechos-de-los-proveedores) que las condicionan. **Ya tienen código y pruebas** las reglas entre [módulos](#módulos), el [modelo canónico](#modelo-canónico), la [clave maestra](#clave-maestra), la [salida de red](#salida-de-red), el [primer arranque](#primer-arranque-y-sesión), el [alta de proveedores](#alta-de-un-proveedor), las [claves de API](#claves-de-api), el [envío](#proveedores) a los compatibles con OpenAI, el [servidor](#una-petición) y, de la [observabilidad](#observabilidad), registros, sondas, auditoría, consumo y métricas. Lo demás es diseño; su orden está en el [roadmap](../ROADMAP.md).
 
 KronLLM **transporta** las llamadas a herramientas; nunca las ejecuta. Agentes, RAG y lógica de negocio quedan fuera.
 
@@ -74,6 +74,7 @@ Solo por entorno. Una variable `KRONLLM_` desconocida impide arrancar: un nombre
 | `KRONLLM_PUBLIC_URL` | Dirección con la que se abre la consola, como `https://llm.example.com`. Con `https`, las cookies exigen conexión cifrada. Sin ella, la consola solo se podrá abrir desde el propio equipo |
 | `KRONLLM_PRIVATE_PROVIDERS` | Modelos en tu propia red, como `ollama:11434,10.0.0.5:8000`. Sin ella, solo se sale a Internet |
 | `KRONLLM_KEEP_REQUESTS_DAYS` | Días que se guarda el registro de cada petición, de 1 a 3650. Sin ella, 90. [Retención](#retención) |
+| `KRONLLM_METRICS_TOKEN_FILE` | Archivo con el token que pide `/metrics`, de 32 a 256 caracteres sin espacios. Sin ella, no hay métricas. [Métricas](#métricas) |
 
 ### Clave maestra
 
@@ -309,7 +310,7 @@ sequenceDiagram
 
 **El consumo espera en memoria,** hasta 10 000 peticiones ([código](../usage/recorder.py), [pruebas](../tests/test_usage.py)). Llena, chat y embeddings responden 503 `unavailable`: aceptar más sería gastar sin poder contarlo. Al volver la base se guarda todo.
 
-**Lo que falta:** rechazar con 503 lo que tenga presupuesto o límite estricto, cuando existan, y publicar lo perdido como métrica.
+**Lo que espera** se publica en [`kronllm_usage_pending`](#métricas). **Lo que falta:** rechazar con 503 lo que tenga presupuesto o límite estricto.
 
 ## API
 
@@ -318,7 +319,7 @@ sequenceDiagram
 | `/v1/models`, `/v1/chat/completions`, `/v1/embeddings` | Aplicaciones, con cualquier SDK de OpenAI | 0.1 |
 | `/health/live`, `/health/ready` | Operación | 0.1 |
 | `/api/v1/…` | Administrar por programa | 0.4 |
-| `/metrics` | Operación, protegido | 0.5 |
+| `/metrics` | Operación, con su propio token | Ya |
 
 Los campos que admite el chat están en [integrar](integrar.md#3-ceñirse-al-contrato).
 
@@ -671,9 +672,26 @@ El `worker` borra cada hora lo que ha pasado su plazo ([código](../usage/retent
 - **Contenido de las peticiones:** no se guarda, así que no hay nada que borrar (ADR-12).
 - **Una copia** conserva lo que había al hacerla: su plazo lo decide quien la guarda.
 
+### Métricas
+
+`/metrics` habla el formato de texto de Prometheus ([código](../gateway/metrics.py), [pruebas](../tests/test_metrics.py)). Solo existe si `KRONLLM_METRICS_TOKEN_FILE` apunta a un archivo con un token, y pide ese token en `Authorization: Bearer`: en Prometheus, `authorization.credentials_file`. Sin token, o con otro, 401 `invalid_metrics_token`; una clave de aplicación no sirve.
+
+| Métrica | Etiquetas |
+|---|---|
+| `kronllm_http_requests_total` | `route` (la plantilla, o `other`) y `status` |
+| `kronllm_requests_total` | `kind`, `alias`, `provider`, `model`, `status` y `code` |
+| `kronllm_attempts_total`, `kronllm_tokens_total` | Las mismas sin estado; los tokens, con `direction` `input` u `output` |
+| `kronllm_request_duration_seconds`, `kronllm_first_token_seconds` | `kind` y `alias`; histogramas de 0,05 a 120 segundos |
+| `kronllm_usage_pending` | Ninguna: peticiones cuyo consumo espera a la base |
+
+- **Etiquetas acotadas:** las decide quien administra o el código. Nunca clave, usuario, organización, petición ni contenido.
+- **Cada proceso cuenta lo suyo** desde que arranca. Con `--role gateway` y `--role worker`, solo los procesos `gateway` atienden peticiones y tienen algo que contar.
+- **Sin dependencias nuevas:** el formato se escribe a mano. Los tokens que el proveedor no dio no se cuentan.
+- **Una lectura que va bien no deja línea** en el registro, como las sondas.
+
 ### Lo que falta
 
-- **Métricas y trazas,** en la 0.5, con etiquetas acotadas: nunca clave, usuario, petición ni contenido. Hacia un proveedor externo no se propaga `traceparent`.
+- **Trazas,** con OpenTelemetry, que añade dependencias. Hacia un proveedor externo no se propagará `traceparent`, y un colector caído no frenará nada.
 
 ## Imagen y despliegue
 

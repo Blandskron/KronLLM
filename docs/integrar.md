@@ -301,6 +301,7 @@ Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 | `code` | HTTP | Qué hacer |
 |---|---|---|
 | `invalid_api_key` | 401 | Revisar `LLM_API_KEY` |
+| `invalid_metrics_token` | 401 | Solo en `/metrics`: revisar el token de Prometheus, no la clave de la aplicación |
 | `model_not_found` | 404 | Usar un alias de `/v1/models`: ese no existe o la clave no puede usarlo |
 | `unsupported_parameter`, `invalid_request` | 400 | Corregir el campo que dice `param` |
 | `unsupported_capability` | 400 | El modelo de ese alias no puede cumplir lo pedido; el mensaje dice qué |

@@ -17,6 +17,7 @@ METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 # Un UUID o una traza de W3C. Solo hexadecimal: en algo más amplio cabría una clave.
 CORRELATION = re.compile(r"[0-9a-fA-F-]{16,36}")
 HEALTH = "/health/"
+METRICS = "/metrics"
 CLIENT_CLOSED = 499
 # Donde la ruta deja, dentro de ``scope``, lo que va sabiendo del consumo.
 SPENT = "kronllm.spent"
@@ -33,9 +34,15 @@ def _since(started: float) -> float:
 
 
 class Journal:
-    def __init__(self, app: ASGIApp, record: Callable[[Spent, Ended], None]) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        record: Callable[[Spent, Ended], None],
+        observe: Callable[[str | None, int], None] | None = None,
+    ) -> None:
         self._app = app
         self._record = record
+        self._observe = observe
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -69,7 +76,10 @@ class Journal:
                 code = about.code or ""
                 ended = Ended(identifier, moment, about.status, code, about.duration_ms, first)
                 self._record(spent, ended)
-            # Una sonda que va bien llega cada pocos segundos y no dice nada.
-            if about.status != 200 or not (about.route or "").startswith(HEALTH):
+            if self._observe is not None:
+                self._observe(about.route, about.status)
+            # Una sonda o una lectura de métricas que va bien llega cada pocos segundos.
+            quiet = (about.route or "").startswith(HEALTH) or about.route == METRICS
+            if about.status != 200 or not quiet:
                 log.info("petición")
             facts.reset(token)

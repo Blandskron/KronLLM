@@ -18,10 +18,20 @@ DATABASE_URL = "KRONLLM_DATABASE_URL"
 PUBLIC_URL = "KRONLLM_PUBLIC_URL"
 PRIVATE_PROVIDERS = "KRONLLM_PRIVATE_PROVIDERS"
 KEEP_REQUESTS = "KRONLLM_KEEP_REQUESTS_DAYS"
+METRICS_TOKEN_FILE = "KRONLLM_METRICS_TOKEN_FILE"  # noqa: S105 (el nombre, no el token)
+MIN_TOKEN, MAX_TOKEN = 32, 256
 # T5-04: lo que dura el registro de cada petición, si no se dice otra cosa.
 KEEP_DAYS = 90
 MAX_KEEP_DAYS = 3650
-KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL, PRIVATE_PROVIDERS, KEEP_REQUESTS}
+KNOWN = {
+    DATA_DIR,
+    MASTER_KEY_FILE,
+    DATABASE_URL,
+    PUBLIC_URL,
+    PRIVATE_PROVIDERS,
+    KEEP_REQUESTS,
+    METRICS_TOKEN_FILE,
+}
 HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
 
@@ -54,6 +64,8 @@ class Settings:
     private_providers: frozenset[str]
     # T5-04: días que se guarda el registro de cada petición.
     keep_requests_days: int = KEEP_DAYS
+    # T5-03: el archivo con el token que pide ``/metrics``. Sin él, no hay métricas.
+    metrics_token_file: Path | None = None
 
 
 def _path(name: str, value: str) -> Path:
@@ -146,4 +158,29 @@ def load(environment: Mapping[str, str]) -> Settings:
         public_url=_public_url(environment.get(PUBLIC_URL)),
         private_providers=_private_providers(environment.get(PRIVATE_PROVIDERS, "")),
         keep_requests_days=_days(environment.get(KEEP_REQUESTS)),
+        metrics_token_file=_optional_path(METRICS_TOKEN_FILE, environment.get(METRICS_TOKEN_FILE)),
     )
+
+
+def _optional_path(name: str, value: str | None) -> Path | None:
+    return None if value is None else _path(name, value)
+
+
+def read_metrics_token(path: Path) -> Secret[str]:
+    """El token de ``/metrics``: una línea, de 32 a 256 caracteres visibles."""
+    wrong = ConfigurationError(
+        f"{METRICS_TOKEN_FILE}: el archivo debe tener un token de {MIN_TOKEN} a {MAX_TOKEN}"
+        " caracteres, sin espacios"
+    )
+    try:
+        with path.open("rb") as file:
+            data = file.read(MAX_TOKEN + 2)
+    except OSError as error:
+        raise ConfigurationError(f"{METRICS_TOKEN_FILE}: no se puede leer el archivo") from error
+    try:
+        token = data.decode("ascii").removesuffix("\n").removesuffix("\r")
+    except UnicodeDecodeError:
+        raise wrong from None
+    if not MIN_TOKEN <= len(token) <= MAX_TOKEN or not all("!" <= c <= "~" for c in token):
+        raise wrong
+    return Secret(token)
