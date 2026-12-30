@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Catálogo de modelos: KronLLM sabe, sin declararlo, el contexto, la salida máxima y lo que admiten los modelos más usados de Anthropic, OpenAI, DeepSeek y Mistral, leídos en la documentación de cada proveedor el 2026-12-30. `/v1/models` los enseña con `source: "catalog"`, la página y la fecha. Lo que declara `kronllm.toml` sigue mandando.
 - Retención: el worker borra cada hora el registro de las peticiones de más de 90 días (`KRONLLM_KEEP_REQUESTS_DAYS` lo cambia), los avisos ya enviados, y las sesiones y contadores caducados. La auditoría no se borra.
 - Procesos separados: `kronllm serve --role gateway` solo atiende `/v1`, y `--role worker` solo hace los trabajos de la instancia. Una fila con arrendamiento deja un solo worker activo. Sin `--role`, todo en uno, como antes. Hay que ejecutar `kronllm migrate`.
 - Mínimos de la organización: `kronllm policy set` limita los destinos (`--model`), exige proveedores locales (`--local`) o pone un tope de salida (`--max-output`). Un proyecto solo puede endurecerlos. Hay que ejecutar `kronllm migrate`.

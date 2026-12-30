@@ -660,7 +660,7 @@ def _capped(caller: Caller, call: Call) -> Call:
 def _most_output(option: Option) -> int:
     """La salida que puede llegar: la pedida, la declarada del modelo o una prudente."""
     asked = option.call.max_output_tokens
-    declared = option.route.capabilities.limit("max_output_tokens")
+    declared = option.route.capabilities.declared_limit("max_output_tokens")
     found = [value for value in (asked, declared) if value is not None]
     return min(found) if found else DEFAULT_OUTPUT
 

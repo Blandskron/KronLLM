@@ -408,7 +408,7 @@ Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos com
 **Anthropic** ([hechos](#hechos-de-los-proveedores)):
 
 - **Versión `2026-10-21`,** en `anthropic-version`, y la clave en `Authorization: Bearer`.
-- **`max_tokens` es obligatorio:** si la aplicación no lo pide, 4096, hasta que el catálogo sepa el de cada modelo (T2-09).
+- **`max_tokens` es obligatorio:** si la aplicación no lo pide, 4096. El [catálogo](#capacidades) sabe el máximo de cada modelo, pero no se usa aquí: pedir el máximo dejaría al modelo escribir mucho más sin que la aplicación lo pidiera.
 - **`temperature`, `top_p` y `seed` no se envían,** porque esa versión los rechaza; la respuesta lo dice en `x-kronllm-dropped-params`.
 - **El razonamiento vuelve con su firma,** y la caché se cuenta: leída y escrita, sumadas a la entrada como en los otros protocolos.
 - **No tiene embeddings:** pedirlos a uno de sus alias es un 400 `unsupported_capability`, sin enviar nada.
@@ -426,7 +426,12 @@ Por **modelo y destino**, no por proveedor. Cada dato dice de dónde sale: del c
 
 La ventana de contexto se estima antes de enviar y se rechaza lo que con seguridad no cabe. KronLLM no recorta ni resume mensajes.
 
-Hoy los datos salen de un solo sitio: lo que quien administra declara en cada alias de `kronllm.toml` (`tools`, `images`, `json_schema`, `temperature`, `context_window` y `max_output_tokens`), con origen `declared` ([código](../providers/capabilities.py)). `/v1/models` enseña cada dato con su origen. KronLLM todavía no trae catálogo propio ni comprueba modelos.
+Hoy los datos salen de dos sitios ([código](../providers/capabilities.py)):
+
+1. **Lo que quien administra declara** en cada destino de `kronllm.toml` (`tools`, `images`, `json_schema`, `temperature`, `context_window` y `max_output_tokens`), con origen `declared`. Manda sobre el catálogo.
+2. **El catálogo de KronLLM** ([datos](../providers/known.py), [pruebas](../tests/test_known.py)): los modelos más usados de Anthropic, OpenAI, DeepSeek y Mistral, con origen `catalog`, la página de su proveedor (`url`) y el día en que se leyó (`checked`). Solo trae lo que esa página dice; lo demás sigue desconocido. Se busca por tipo de proveedor y nombre exacto del modelo: un despliegue de Azure o un modelo servido por otro no se reconoce.
+
+`/v1/models` enseña cada dato con su origen. Un dato del alias queda como del catálogo solo si ningún destino lo declaró. Para reservar [presupuesto](#costos-y-presupuestos) solo cuenta el `max_output_tokens` declarado: el del catálogo es el máximo del modelo y apartaría de más. KronLLM todavía no comprueba modelos a petición.
 
 - **Lo desconocido se envía y decide el proveedor.** No se supone admitido: no aparece en `/v1/models`, y si el proveedor lo rechaza, el error lo dice. Rechazarlo de entrada dejaría sin herramientas a todo alias sin declarar, también a los de Ollama del manual.
 - **Lo declarado como no admitido no se envía.** Herramientas, imágenes y un esquema dan 400 `unsupported_capability`; `temperature` y `top_p` se omiten y se avisa en `X-KronLLM-Dropped-Params`.
@@ -769,7 +774,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 **Capacidades por modelo, con procedencia, y nada descartado en silencio.** Detalle en [arquitectura](#capacidades).
 
 - **Porque** los proveedores ignoran campos sin avisar, y dentro de uno mismo unos modelos rechazan lo que otros aceptan.
-- **Lo desconocido no se supone:** no aparece como admitido, y se envía para que decida el proveedor (T2-09). Que un modelo local nuevo empiece sin herramientas ni imágenes espera a que haya catálogo o comprobación: hoy dejaría sin herramientas a todo alias sin declarar.
+- **Lo desconocido no se supone:** no aparece como admitido, y se envía para que decida el proveedor. El catálogo (T2-09) cubre los modelos más usados de los proveedores externos; un modelo local nuevo sigue desconocido hasta que haya comprobación, porque suponerle que no admite herramientas dejaría sin ellas a todo alias sin declarar.
 - **Descartado:** preguntar al proveedor en cada arranque; copiar el catálogo de otro proyecto sin fecha ni origen.
 
 ### ADR-09
