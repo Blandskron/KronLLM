@@ -13,7 +13,7 @@ from core.cipher import CannotOpen, Cipher, Place, UnknownKey
 from core.master_key import MasterKeyError
 from core.secret import Secret
 from providers.adapter import Adapter, Target
-from providers.capabilities import UNKNOWN, Capabilities
+from providers.capabilities import UNKNOWN, Capabilities, cataloged
 from providers.profiles import PROFILES
 
 
@@ -124,7 +124,7 @@ class Reader:
                     Boundary(provider.boundary),
                     profile.adapter,
                     Target(provider.base_url, row.model, credential) if usable else None,
-                    Capabilities(row.capabilities),
+                    Capabilities(row.capabilities, cataloged(provider.kind, row.model)),
                     row.priority,
                     row.weight,
                     row.per_minute,

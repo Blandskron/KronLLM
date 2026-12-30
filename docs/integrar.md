@@ -294,7 +294,7 @@ Comprobado en la documentación de [OpenAI](https://developers.openai.com/api/do
 
 Es lo que responde el servidor del repositorio ([pruebas](../tests/test_server.py)); la imagen publicada aún no lo trae.
 
-`GET /v1/models`, `POST /v1/chat/completions` y `POST /v1/embeddings`, con `Authorization: Bearer kllm_…`. Cada modelo de `/v1/models` trae `capabilities`: lo que se sabe que admite, cada dato con su `value` y su `source` (`declared`, si lo dice `kronllm.toml`). Lo desconocido no aparece. En embeddings se admiten `model`, `input` (un texto o hasta 2048), `dimensions` y `encoding_format`. El cuerpo es `application/json`, de 20 MiB como mucho.
+`GET /v1/models`, `POST /v1/chat/completions` y `POST /v1/embeddings`, con `Authorization: Bearer kllm_…`. Cada modelo de `/v1/models` trae `capabilities`: lo que se sabe que admite, cada dato con su `value` y su `source`: `declared`, si lo dice `kronllm.toml`, o `catalog`, con la página del proveedor (`url`) y el día en que se leyó (`checked`). Lo desconocido no aparece. En embeddings se admiten `model`, `input` (un texto o hasta 2048), `dimensions` y `encoding_format`. El cuerpo es `application/json`, de 20 MiB como mucho.
 
 Un error tiene la forma de OpenAI. **Decide por `code`,** no por el mensaje:
 

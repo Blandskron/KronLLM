@@ -24,6 +24,7 @@ from protocol.model import (
     ToolResult,
 )
 from protocol.reading import Object
+from providers.known import Origin, lookup
 
 # Sí o no.
 FEATURES = ("tools", "images", "json_schema", "temperature")
@@ -35,47 +36,103 @@ BYTES_PER_TOKEN = 16
 
 
 class Source(StrEnum):
-    """De dónde sale un dato. Por ahora, solo de quien administra (en ``kronllm.toml``)."""
+    """De dónde sale un dato: de quien administra (en ``kronllm.toml``) o del catálogo (T2-09)."""
 
     DECLARED = "declared"
+    CATALOG = "catalog"
+
+
+Value = bool | int
 
 
 @dataclass(frozen=True)
 class Capabilities:
-    declared: Mapping[str, bool | int] = field(default_factory=dict)
+    declared: Mapping[str, Value] = field(default_factory=dict)
+    # Del catálogo, con su origen. Lo declarado manda.
+    cataloged: Mapping[str, tuple[Value, Origin]] = field(default_factory=dict)
+
+    def _value(self, name: str) -> Value | None:
+        if name in self.declared:
+            return self.declared[name]
+        found = self.cataloged.get(name)
+        return found[0] if found else None
 
     def feature(self, name: str) -> bool | None:
-        value = self.declared.get(name)
+        value = self._value(name)
         return value if isinstance(value, bool) else None
 
     def limit(self, name: str) -> int | None:
+        value = self._value(name)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def declared_limit(self, name: str) -> int | None:
+        """Solo lo que dijo quien administra: para reservar presupuesto sin suponer lo máximo."""
         value = self.declared.get(name)
         return value if isinstance(value, int) and not isinstance(value, bool) else None
 
+    def _about(self, name: str) -> tuple[Value, Origin | None] | None:
+        if name in self.declared:
+            return self.declared[name], None
+        return self.cataloged.get(name)
+
     def known(self) -> Object:
         """Para quien pregunta: cada dato con su origen. Lo desconocido no aparece."""
-        return {
-            name: {"value": self.declared[name], "source": str(Source.DECLARED)}
-            for name in (*FEATURES, *LIMITS)
-            if name in self.declared
-        }
+        found: Object = {}
+        for name in (*FEATURES, *LIMITS):
+            if (about := self._about(name)) is None:
+                continue
+            value, origin = about
+            if origin is None:
+                found[name] = {"value": value, "source": str(Source.DECLARED)}
+            else:
+                found[name] = {
+                    "value": value,
+                    "source": str(Source.CATALOG),
+                    "checked": origin.checked.isoformat(),
+                    "url": origin.url,
+                }
+        return found
 
 
 UNKNOWN = Capabilities()
 
 
+def cataloged(kind: str, model: str) -> Mapping[str, tuple[Value, Origin]]:
+    """Lo que el catálogo sabe de ese modelo, dato a dato."""
+    if (entry := lookup(kind, model)) is None:
+        return {}
+    return {name: (value, entry.origin) for name, value in entry.values.items()}
+
+
 def common(found: Sequence[Capabilities]) -> Capabilities:
-    """Lo que vale para todos: un sí o un no si todos lo dicen igual; de un límite, el menor."""
-    merged: dict[str, bool | int] = {}
+    """Lo que vale para todos: un sí o un no si todos lo dicen igual; de un límite, el menor.
+
+    Un dato queda como del catálogo solo si ningún destino lo declaró.
+    """
+    declared: dict[str, Value] = {}
+    listed: dict[str, tuple[Value, Origin]] = {}
+
+    def keep(name: str, chosen: Capabilities, value: Value) -> None:
+        if all(
+            name in capabilities.cataloged and name not in capabilities.declared
+            for capabilities in found
+        ):
+            listed[name] = (value, chosen.cataloged[name][1])
+        else:
+            declared[name] = value
+
     for name in FEATURES:
         values = {capabilities.feature(name) for capabilities in found}
         if len(values) == 1 and (value := values.pop()) is not None:
-            merged[name] = value
+            keep(name, found[0], value)
     for name in LIMITS:
-        limits = [capabilities.limit(name) for capabilities in found]
-        if limits and all(limit is not None for limit in limits):
-            merged[name] = min(limit for limit in limits if limit is not None)
-    return Capabilities(merged)
+        limits = [(capabilities.limit(name), capabilities) for capabilities in found]
+        if limits and all(limit is not None for limit, _ in limits):
+            most, chosen = min(
+                ((limit, c) for limit, c in limits if limit is not None), key=lambda pair: pair[0]
+            )
+            keep(name, chosen, most)
+    return Capabilities(declared, listed)
 
 
 def judge(call: Call, capabilities: Capabilities) -> Lossy[Call]:
