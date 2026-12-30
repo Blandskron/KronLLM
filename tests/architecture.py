@@ -38,6 +38,7 @@ EXTERNAL: dict[str, set[str]] = {
     "audit": {"django"},
     "catalog": {"django"},
     "config": {"django", "uvicorn"},
+    "console": {"django"},
     "gateway": {"fastapi", "opentelemetry", "starlette"},
     "installation": {"django"},
     "tenancy": {"django"},

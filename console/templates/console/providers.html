@@ -1,0 +1,48 @@
+{% extends "console/base.html" %}
+{% block title %}Proveedores{% endblock %}
+{% block content %}
+<h1>Proveedores</h1>
+{% if saved %}<p class="k-alert" data-status="success" role="status">Guardado «{{ saved }}».</p>{% endif %}
+{% if error %}<p class="k-alert" data-status="error" role="alert">{{ error }}</p>{% endif %}
+{% if checked %}<p class="k-alert" data-status="info" role="status">Conexión con «{{ checked.0 }}»: {{ checked.1 }}</p>{% endif %}
+<div class="k-scroll" tabindex="0" role="region" aria-label="Proveedores">
+  <table class="k-table">
+    <caption>Proveedores</caption>
+    <thead><tr><th scope="col">Nombre</th><th scope="col">Tipo</th><th scope="col">Dirección</th><th scope="col">Frontera</th>{% if may_providers %}<th scope="col">Conexión</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>{{ row.name }}</td><td>{{ row.kind }}</td><td>{{ row.base_url }}</td>
+        <td><span class="k-badge" data-status="{% if row.boundary == 'local' %}success{% else %}warning{% endif %}">{{ row.boundary }}</span></td>
+        {% if may_providers %}<td><form method="post">{% csrf_token %}<button class="k-button" data-variant="secondary" name="check" value="{{ row.name }}">Probar</button></form></td>{% endif %}
+      </tr>
+    {% empty %}
+      <tr><td colspan="5">Todavía no hay ninguno.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if may_providers %}
+<form method="post" class="k-card k-stack">
+  {% csrf_token %}
+  <h2>Añadir o cambiar</h2>
+  <p class="k-muted">Con el nombre de uno que ya existe, lo cambias. Probar pide la lista de modelos, que no cuesta.</p>
+  <label class="k-field">Nombre
+    <input class="k-input" name="name" value="{{ form.name|default:'' }}" required>
+  </label>
+  <label class="k-field">Tipo
+    <select class="k-input" name="kind">{% for kind in kinds %}<option{% if form.kind == kind %} selected{% endif %}>{{ kind }}</option>{% endfor %}</select>
+  </label>
+  <label class="k-field">Dirección, si no es la conocida del tipo
+    <input class="k-input" name="base_url" value="{{ form.base_url|default:'' }}" placeholder="https://…/v1">
+  </label>
+  <label class="k-field">Frontera de datos
+    <select class="k-input" name="boundary">{% for boundary in boundaries %}<option{% if form.boundary == boundary or not form.boundary and boundary == 'external' %} selected{% endif %}>{{ boundary }}</option>{% endfor %}</select>
+  </label>
+  <label class="k-field">Credencial. Vacía, se conserva la guardada
+    <input class="k-input" type="password" name="credential" autocomplete="off">
+  </label>
+  <div class="k-row"><button class="k-button">Guardar</button></div>
+</form>
+{% endif %}
+{% endblock %}

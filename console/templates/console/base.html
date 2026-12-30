@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="es" class="kron" data-theme="system" data-brand="blandskron">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}KronLLM{% endblock %} · KronLLM</title>
+  <link rel="stylesheet" href="/kds/0.2.1/core.css">
+  <link rel="stylesheet" href="/kds/0.2.1/blandskron.css">
+</head>
+<body>
+  {% if current %}
+  <header class="k-container k-row">
+    <strong>KronLLM</strong>
+    <nav class="k-nav" aria-label="Principal">
+      <a href="/"{% if current == "home" %} aria-current="page"{% endif %}>Inicio</a>
+      <a href="/providers/"{% if current == "providers" %} aria-current="page"{% endif %}>Proveedores</a>
+      <a href="/aliases/"{% if current == "aliases" %} aria-current="page"{% endif %}>Alias</a>
+      <a href="/keys/"{% if current == "keys" %} aria-current="page"{% endif %}>Claves</a>
+      {% if may_usage %}<a href="/usage/"{% if current == "usage" %} aria-current="page"{% endif %}>Consumo</a>{% endif %}
+    </nav>
+    <form method="post" action="/logout/">
+      {% csrf_token %}
+      <button class="k-button" data-variant="quiet">Salir</button>
+    </form>
+  </header>
+  {% endif %}
+  <main class="k-container k-stack">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

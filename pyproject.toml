@@ -47,7 +47,7 @@ contract = [
 
 # Listas de permitidos: nada ajeno al producto entra en los paquetes.
 [tool.hatch.build.targets.wheel]
-packages = ["access", "audit", "catalog", "config", "core", "gateway", "installation", "protocol", "providers", "routing", "tenancy", "usage"]
+packages = ["access", "audit", "catalog", "config", "console", "core", "gateway", "installation", "protocol", "providers", "routing", "tenancy", "usage"]
 
 # Para «kronllm guide»: el manual y su Compose, sin clonar el repositorio.
 [tool.hatch.build.targets.wheel.force-include]
@@ -55,7 +55,7 @@ packages = ["access", "audit", "catalog", "config", "core", "gateway", "installa
 "compose.yaml" = "installation/manual/compose.yaml"
 
 [tool.hatch.build.targets.sdist]
-only-include = ["access", "audit", "catalog", "config", "core", "gateway", "installation", "protocol", "providers", "routing", "tenancy", "usage", "docs/integrar.md", "compose.yaml"]
+only-include = ["access", "audit", "catalog", "config", "console", "core", "gateway", "installation", "protocol", "providers", "routing", "tenancy", "usage", "docs/integrar.md", "compose.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

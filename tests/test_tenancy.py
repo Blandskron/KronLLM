@@ -48,6 +48,7 @@ ACROSS: set[str] = {
     "catalog/webhooks.py",  # la clave maestra es una para toda la instancia
     "access/policy.py",  # como las claves: cada una lleva los mínimos de su organización
     "usage/retention.py",  # el plazo es de la instancia
+    "console/views.py",  # de quién es miembro una cuenta, antes de saber su organización
 }
 
 

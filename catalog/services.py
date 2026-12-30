@@ -36,6 +36,10 @@ class CatalogError(Exception):
     """Su texto se puede enseñar. No repite lo escrito: pudo ser una clave fuera de su sitio."""
 
 
+# Los tipos de proveedor que se pueden dar de alta, para quien los ofrece a elegir.
+KINDS: tuple[str, ...] = tuple(PROFILES)
+
+
 def lock() -> None:
     """Un cambio a la vez en toda la instancia, hasta que acabe la transacción.
 

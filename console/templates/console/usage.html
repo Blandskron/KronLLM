@@ -1,0 +1,19 @@
+{% extends "console/base.html" %}
+{% block title %}Consumo{% endblock %}
+{% block content %}
+<h1>Consumo de {{ days }} días</h1>
+{% if error %}<p class="k-alert" data-status="error" role="alert">{{ error }}</p>{% endif %}
+<div class="k-scroll" tabindex="0" role="region" aria-label="Consumo por alias">
+  <table class="k-table">
+    <caption>Por alias. Los tokens los dice el proveedor; «sin dato», en cuántas no los dijo.</caption>
+    <thead><tr><th scope="col">Alias</th><th scope="col">Peticiones</th><th scope="col">Fallidas</th><th scope="col">Tokens de entrada</th><th scope="col">Tokens de salida</th><th scope="col">Sin dato</th><th scope="col">Tiempo medio</th><th scope="col">Costo</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr><td>{{ row.name }}</td><td>{{ row.requests }}</td><td>{{ row.failed }}</td><td>{{ row.input_tokens }}</td><td>{{ row.output_tokens }}</td><td>{{ row.unknown }}</td><td>{{ row.average_ms }} ms</td><td>{% for currency, amount in row.costs.items %}{{ amount }} {{ currency }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}{% if row.unpriced %} ({{ row.unpriced }} sin precio){% endif %}</td></tr>
+    {% empty %}
+      <tr><td colspan="8">Ninguna petición en estos días.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -31,12 +31,13 @@ flowchart LR
 
 | Papel | Hace |
 |---|---|
-| `all` | Atiende `/v1` y hace los trabajos de la instancia |
+| `all` | Atiende `/v1` y la consola, y hace los trabajos de la instancia |
 | `gateway` | Solo atiende `/v1`. Se pueden poner varios |
+| `console` | Solo la [consola](#consola), con sus sondas |
 | `worker` | Solo los trabajos de la instancia, hoy los avisos de consumo. No abre puerto |
 
 - **Un solo `worker` activo** ([código](../tenancy/lease.py)): una fila con arrendamiento de 30 segundos. Quien la tiene la renueva en cada vuelta; si se cae, otro la toma cuando caduca, y al parar la deja. Con varios `all`, también trabaja uno solo.
-- **La consola** será otro papel cuando exista (T2-10).
+- **Plano de datos y consola, en un solo puerto:** `/v1`, `/health` y `/metrics` van a FastAPI; lo demás, a Django ([código](../config/server.py)).
 
 ### Módulos
 
@@ -136,7 +137,28 @@ No hay usuario ni contraseña por defecto. Solo quien puede ejecutar órdenes en
 - **La contraseña** se pide sin mostrarla o se lee de un archivo (`--password-file`); no se admite como argumento. Mínimo 15 caracteres, lo que [NIST](https://pages.nist.gov/800-63-4/sp800-63b.html) exige sin segundo factor, y sin reglas de composición.
 - **Intentos:** 10 por cuenta y 50 por dirección cada 15 minutos; 10 para el código, en toda la instancia. Se cuentan en la base, antes de comprobar nada. En IPv6 cuenta la red `/64`.
 - **La sesión** dura 12 horas desde que se entra, se use o no. Cambiar la contraseña o desactivar la cuenta la cierra. Toda página exige sesión salvo que declare lo contrario.
-- **Falta** la pantalla: llega en T2-10. Tras un proxy, todas las visitas parecerán venir de él hasta que el servidor sepa leer la dirección real.
+- **La pantalla** es la de la [consola](#consola): `/setup/` con el código y `/login/` después. Tras un proxy, todas las visitas parecerán venir de él hasta que el servidor sepa leer la dirección real.
+
+### Consola
+
+En `/` del mismo puerto: proveedores, alias, claves y consumo, sin terminal ([código](../console/views.py), [pruebas](../tests/test_console.py)). Con KronDesignSystem 0.2.1 y la marca `blandskron` mientras KronLLM no tenga la suya (P-02); claro u oscuro según el equipo.
+
+| Página | Hace |
+|---|---|
+| `/setup/` | Crea al propietario con el código de `kronllm setup-code`. Una vez instalado, no existe |
+| `/login/` | Entra, con los mismos límites de intentos |
+| `/` | Los cuatro pasos hasta la primera respuesta, con la dirección de `/v1` |
+| `/providers/` | Lista, añade o cambia un proveedor, y prueba su conexión, que no cuesta |
+| `/aliases/` | Lista y publica un alias de un destino. Varios, en `kronllm.toml` |
+| `/keys/` | Crea una clave, que se enseña una sola vez, y revoca |
+| `/usage/` | Consumo por alias de 30 días, con su costo |
+
+- **Los mismos servicios que la terminal,** así que valen las mismas reglas. La auditoría dice `console` y el identificador de la cuenta en `by`.
+- **Permisos:** cada página pide el de su [rol](#roles-y-permisos); quien no lo tiene, 403. El propietario ve la organización por defecto y los demás, la primera de la que son miembros: elegir entre varias llega con T4-08.
+- **Sin JavaScript** y con una política de contenido que no deja cargar nada de fuera ni nada en línea. Las páginas no se guardan en caché; los archivos de KronDesignSystem, sí, con la versión en la dirección.
+- **Nada secreto vuelve:** una credencial no se enseña nunca, ni tras un error, y una clave de API solo en la respuesta que la crea.
+- **KronDesignSystem es una copia** de `core.css`, la marca y las dos fuentes, con su suma ([lista](../console/assets.py)): no se sirve otra cosa. El 2026-12-30 eran idénticos en npm y en la versión de GitHub.
+- **Lo que falta:** el registro de cada visita, que hoy solo tiene `/v1`, y entrar con OpenID Connect (T4-03).
 
 ### Alta de un proveedor
 

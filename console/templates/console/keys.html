@@ -1,0 +1,40 @@
+{% extends "console/base.html" %}
+{% block title %}Claves{% endblock %}
+{% block content %}
+<h1>Claves de API</h1>
+{% if created %}
+<div class="k-alert" data-status="success" role="status">
+  <p>Clave de «{{ created.0 }}». Cópiala ahora: no se vuelve a enseñar.</p>
+  <pre><code>{{ created.1 }}</code></pre>
+</div>
+{% endif %}
+{% if revoked %}<p class="k-alert" data-status="success" role="status">Revocada la clave de «{{ revoked }}».</p>{% endif %}
+{% if error %}<p class="k-alert" data-status="error" role="alert">{{ error }}</p>{% endif %}
+<div class="k-scroll" tabindex="0" role="region" aria-label="Claves">
+  <table class="k-table">
+    <caption>Claves</caption>
+    <thead><tr><th scope="col">Identificador</th><th scope="col">Aplicación</th><th scope="col">Proyecto</th><th scope="col">Estado</th>{% if may_keys %}<th scope="col">Revocar</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td><code>{{ row }}</code></td><td>{{ row.name }}</td><td>{{ row.project.slug }}</td>
+        <td><span class="k-badge" data-status="{% if row.state == 'activa' %}success{% else %}error{% endif %}">{{ row.state }}</span></td>
+        {% if may_keys %}<td>{% if row.state == 'activa' %}<form method="post">{% csrf_token %}<button class="k-button" data-variant="danger" name="revoke" value="{{ row }}">Revocar {{ row }}</button></form>{% endif %}</td>{% endif %}
+      </tr>
+    {% empty %}
+      <tr><td colspan="5">Todavía no hay ninguna.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if may_keys %}
+<form method="post" class="k-card k-stack">
+  {% csrf_token %}
+  <h2>Crear una clave</h2>
+  <label class="k-field">Aplicación que la usará
+    <input class="k-input" name="name" required maxlength="63">
+  </label>
+  <div class="k-row"><button class="k-button">Crear</button></div>
+</form>
+{% endif %}
+{% endblock %}

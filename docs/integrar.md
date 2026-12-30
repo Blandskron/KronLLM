@@ -21,6 +21,8 @@ Hacen falta el repositorio clonado y Docker con Compose. Ejecuta todo desde la c
 
 Cada orden de este paso, salvo las de [Sin Docker](#sin-docker), se ejecuta tal cual en la CI contra la imagen ([prueba](../tests/test_manual.py)), con este mismo `kronllm.toml` y sin llegar a ningún proveedor.
 
+**Con navegador,** una persona puede hacer lo mismo en la consola, en `http://127.0.0.1:8070/` del mismo puerto, con el código que da `kronllm setup-code`. Este paso es el de un agente: todo por archivo y terminal.
+
 **Escribe `kronllm/kronllm.toml`,** en una carpeta `kronllm` dentro del repositorio, que Git ignora. Dice los proveedores y los alias; un alias es el nombre que usará la aplicación como modelo:
 
 ```toml

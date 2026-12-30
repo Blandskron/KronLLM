@@ -490,7 +490,7 @@ def _serve(host: str, port: int, *, migrate: bool, role: str = "all") -> None:
     from django.core.management import call_command
     from django.db import connections
 
-    from config.server import listen
+    from config.server import compose, listen
     from core import logs, master_key
     from core.settings import read_metrics_token
     from gateway.app import create_app
@@ -518,22 +518,34 @@ def _serve(host: str, port: int, *, migrate: bool, role: str = "all") -> None:
             asyncio.run(work(settings.KRONLLM.private_providers))
         return
     chosen = settings.KRONLLM
-    token = (
-        None if chosen.metrics_token_file is None else read_metrics_token(chosen.metrics_token_file)
-    )
-    traces = Tracing(chosen.otlp_endpoint)
-    shared, sole = _shared(chosen.valkey_url, port)
-    app = create_app(
-        failing,
-        chosen.private_providers,
-        worker=role == "all",
-        metrics_token=token,
-        traces=traces,
-        shared=shared,
-    )
-    server = uvicorn.Server(listen(app, host, port))
+    data, sole = None, None
+    if role in {"all", "gateway"}:
+        token = None
+        if chosen.metrics_token_file is not None:
+            token = read_metrics_token(chosen.metrics_token_file)
+        traces = Tracing(chosen.otlp_endpoint)
+        shared, sole = _shared(chosen.valkey_url, port)
+        data = create_app(
+            failing,
+            chosen.private_providers,
+            worker=role == "all",
+            metrics_token=token,
+            traces=traces,
+            shared=shared,
+        )
+    console = None
+    if role in {"all", "console"}:
+        from django.core.asgi import get_asgi_application
+
+        console = get_asgi_application()
+    server = uvicorn.Server(listen(compose(data, console), host, port))
     where = f"[{host}]" if ":" in host else host
-    print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)
+    said = {
+        "all": f"las aplicaciones en http://{where}:{port}/v1 y la consola en /",
+        "gateway": f"las aplicaciones en http://{where}:{port}/v1",
+        "console": f"la consola en http://{where}:{port}/",
+    }[role]
+    print(f"KronLLM atiende {said}. Se detiene con Ctrl+C.", file=sys.stderr)
     try:
         with suppress(KeyboardInterrupt):
             server.run()
@@ -647,14 +659,16 @@ def _parser() -> argparse.ArgumentParser:
     shape.add_argument("--json", action="store_true", help="los totales, para un programa")
     text = "en vez de sumar, cada petición, una por línea en JSON"
     shape.add_argument("--each", action="store_true", help=text)
-    serve = order("serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI.")
+    serve = order(
+        "serve", "Atiende a las aplicaciones en /v1, como la API de OpenAI, y la consola."
+    )
     # Solo este equipo, salvo que se pida: sin TLS, la clave viaja a la vista.
     serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 dentro de un contenedor")
     serve.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")
     text = "antes, prepara o actualiza la base, como «kronllm migrate»"
     serve.add_argument("--migrate", action="store_true", help=text)
-    text = "all, todo en uno; gateway, solo las peticiones; worker, solo los avisos"
-    roles = ("all", "gateway", "worker")
+    text = "all, todo en uno; gateway, solo /v1; console, solo la consola; worker, solo los avisos"
+    roles = ("all", "gateway", "console", "worker")
     serve.add_argument("--role", choices=roles, default="all", help=text)
     health = order("health", "Dice si «serve», en este mismo equipo, está listo. Para la sonda.")
     health.add_argument("--port", type=_port, default=8070, help="8070 si no se dice")

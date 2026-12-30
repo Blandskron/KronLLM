@@ -17,7 +17,13 @@ MANUAL = {"installation/manual/integrar.md", "installation/manual/compose.yaml"}
 SDIST_MANUAL = {"docs/integrar.md", "compose.yaml"}
 
 
+# Las páginas de la consola y su copia de KronDesignSystem (T2-10, ADR-17).
+CONSOLE = ("console/templates/console/", "console/static/kds/")
+
+
 def _is_product(name: str) -> bool:
+    if name.startswith(CONSOLE):
+        return True
     return name.partition("/")[0] in packages(ROOT) and name.endswith(".py")
 
 

@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     "access",
     "audit",
     "catalog",
+    "console",
     "installation",
     "tenancy",
     "usage",
@@ -69,8 +70,25 @@ MIDDLEWARE = [
     # Toda página exige sesión salvo que diga lo contrario.
     "django.contrib.auth.middleware.LoginRequiredMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "console.security.Headers",
 ]
 LOGIN_URL = "/login/"
+ROOT_URLCONF = "console.urls"
+# Las URL sin barra final no se redirigen: cada ruta tiene una forma.
+APPEND_SLASH = False
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.template.context_processors.csrf",
+                "django.contrib.auth.context_processors.auth",
+            ],
+        },
+    }
+]
 
 AUTH_USER_MODEL = "access.User"
 # Es una de las opciones de OWASP (N=2^14, r=8, p=5) y no añade ninguna dependencia.
