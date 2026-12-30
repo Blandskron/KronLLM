@@ -13,8 +13,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from access.models import ApiKey
+    from core.secret import Secret
     from core.settings import ConfigurationError
+    from gateway.replica import Sole
     from installation.report import Check
+    from routing.shared import Coordinator
     from tenancy.models import Organization
     from usage.models import RequestRecord
 
@@ -519,20 +522,56 @@ def _serve(host: str, port: int, *, migrate: bool, role: str = "all") -> None:
         None if chosen.metrics_token_file is None else read_metrics_token(chosen.metrics_token_file)
     )
     traces = Tracing(chosen.otlp_endpoint)
+    shared, sole = _shared(chosen.valkey_url, port)
     app = create_app(
         failing,
         chosen.private_providers,
         worker=role == "all",
         metrics_token=token,
         traces=traces,
+        shared=shared,
     )
     server = uvicorn.Server(listen(app, host, port))
     where = f"[{host}]" if ":" in host else host
     print(f"KronLLM atiende en http://{where}:{port}/v1. Se detiene con Ctrl+C.", file=sys.stderr)
-    with suppress(KeyboardInterrupt):
-        server.run()
+    try:
+        with suppress(KeyboardInterrupt):
+            server.run()
+    finally:
+        if sole is not None:
+            sole.close()
     if not server.started:
         raise Mistake("el servidor no pudo arrancar")
+
+
+def _shared(url: Secret[str] | None, port: int) -> tuple[Coordinator | None, Sole | None]:
+    """Con Valkey, ritmo y cortes compartidos; sin él, esta debe ser la única réplica (T5-02)."""
+    import asyncio
+
+    from core.valkey import Valkey, ValkeyError
+    from gateway.app import Limits
+    from gateway.replica import ALONE, Sole
+    from routing.shared import Distributed
+
+    if url is None:
+        sole = Sole(port)
+        if not sole.take():
+            raise Mistake(ALONE)
+        return None, sole
+
+    async def check() -> None:
+        valkey = Valkey(url)
+        try:
+            await valkey.ping()
+        finally:
+            await valkey.aclose()
+
+    try:
+        asyncio.run(check())
+    except ValkeyError as error:
+        raise Mistake(f"no se puede hablar con Valkey en KRONLLM_VALKEY_URL ({error})") from None
+    # No se conecta hasta usarse, ya dentro del bucle del servidor.
+    return Distributed(Valkey(url), lease=Limits().total + 60), None
 
 
 def _health(port: int) -> int:

@@ -2,7 +2,8 @@
 
 El ritmo es un cubo de fichas: caben ``per_minute`` y se repone una cada ``60 / per_minute``
 segundos, así que se puede gastar de golpe lo que se ahorró. La concurrencia cuenta lo que está en
-curso, también un stream mientras dura. En memoria de cada proceso; con varias réplicas, T5-02.
+curso, también un stream mientras dura. En memoria de este proceso; con varias réplicas,
+``routing.shared`` los lleva a Valkey.
 """
 
 import time

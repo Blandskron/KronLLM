@@ -33,7 +33,7 @@ PURE = {"core", "protocol", "providers", "routing"}
 # Paquetes externos admitidos, además de la biblioteca estándar. Lo demás se rechaza.
 # Cada uno se añade al módulo que lo usa cuando entra en pyproject.toml.
 EXTERNAL: dict[str, set[str]] = {
-    "core": {"anyio", "cryptography", "httpcore2"},
+    "core": {"anyio", "cryptography", "httpcore2", "redis"},
     "access": {"django"},
     "audit": {"django"},
     "catalog": {"django"},
@@ -45,8 +45,10 @@ EXTERNAL: dict[str, set[str]] = {
 }
 # Abren conexiones. Solo la salida protegida las usa, también si son de la biblioteca estándar.
 NETWORK = {"anyio", "httpcore2", "socket", "ssl", "http.client", "urllib.request"}
-NETWORK |= {"xmlrpc.client", "ftplib", "smtplib", "imaplib", "poplib"}
+NETWORK |= {"xmlrpc.client", "ftplib", "smtplib", "imaplib", "poplib", "redis"}
 GUARDED = "core/net.py"
+# Valkey lo elige quien instala, como la base: su cliente no pasa por la salida protegida (ADR-04).
+OWN_NETWORK = {"core/valkey.py": {"redis"}}
 FRAMEWORKS = {"django", "rest_framework", "drf_spectacular", "fastapi", "starlette"}
 
 
@@ -95,7 +97,9 @@ def violations(root: Path) -> list[str]:
             for line, target in _imports(tree, [*relative.parts[:-1]]):
                 where = f"{relative.as_posix()}:{line}"
                 top = target.partition(".")[0]
-                if {top, target} & NETWORK and relative.as_posix() != GUARDED:
+                opens = {top, target} & NETWORK
+                own = OWN_NETWORK.get(relative.as_posix(), set())
+                if opens and relative.as_posix() != GUARDED and not opens <= own:
                     found.append(f"{where}: solo {GUARDED} abre conexiones: {target!r}")
                     continue
                 if top in ALLOWED:

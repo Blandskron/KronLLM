@@ -22,6 +22,7 @@ from catalog import services as catalog
 from core import master_key
 from core.master_key import Keyring, MasterKeyMissing
 from installation.services import InstallationError, is_migrated
+from tenancy.models import Lease
 
 POSTGRESQL = "con PostgreSQL, la copia la hacen pg_dump y pg_restore; la clave maestra, aparte"
 # Lo que acompaña a una base SQLite mientras se usa.
@@ -171,6 +172,8 @@ def _check() -> None:
                 f"la clave maestra no abre las credenciales de {', '.join(unreadable)}: "
                 "usa la de cuando se hizo la copia"
             )
+        # Los arrendamientos eran de los procesos de la instancia copiada, no de esta (T5-01).
+        Lease.objects.all().delete()
         record("backup.restore", master_key.load(settings.KRONLLM).current.id)
 
 

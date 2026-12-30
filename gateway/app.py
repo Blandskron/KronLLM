@@ -52,9 +52,9 @@ from providers import capabilities
 from providers.adapter import Target
 from providers.capabilities import estimate
 from routing import retry
-from routing.breaker import UNAVAILABLE, Breakers, Health, useful
+from routing.breaker import UNAVAILABLE, Health, useful
 from routing.order import order
-from routing.pace import Pace
+from routing.shared import Coordinator, Local, Unavailable
 from usage.budgets import DEFAULT_OUTPUT, Budgets, close_connection, most, reserve_in_thread
 from usage.recorder import Ended, Recorder, Spent
 
@@ -147,9 +147,9 @@ class _Gateway:
     recorder: Recorder
     outbound: Outbound
     limits: Limits
-    # Cortes por destino (T3-03), y ritmo por clave y destino (T3-04), en memoria de este proceso.
-    breakers: Breakers = field(default_factory=Breakers)
-    pace: Pace = field(default_factory=Pace)
+    # Cortes por destino (T3-03), y ritmo por clave y destino (T3-04): en memoria de este proceso
+    # o, con varias réplicas, en Valkey (T5-02).
+    shared: Coordinator = field(default_factory=Local)
     # Respuestas por ``Idempotency-Key`` (T3-05).
     idempotency: Idempotency = field(default_factory=Idempotency)
     # T4-05: las reservas consultan la base, fuera del bucle de eventos. Un solo hilo, como la
@@ -248,7 +248,8 @@ class _Gateway:
 
     async def chat(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
-        self._admit(caller)
+        holder = uuid4().hex
+        await self._admit(caller, holder)
         held: list[Tries] = []
         handed = False
         try:
@@ -256,17 +257,23 @@ class _Gateway:
 
             async def make() -> Response:
                 nonlocal handed
-                response = await self._chat(request, caller, routes, body, held)
+                response = await self._chat(request, caller, routes, body, held, holder)
                 handed = isinstance(response, _Stream)
                 return response
 
             return await self._once(request, caller, body, make)
         finally:
             if not handed:
-                self._done(caller, *held)
+                await self._done(caller, holder, *held)
 
     async def _chat(
-        self, request: Request, caller: Caller, routes: Routes, body: Object, held: list[Tries]
+        self,
+        request: Request,
+        caller: Caller,
+        routes: Routes,
+        body: Object,
+        held: list[Tries],
+        holder: str,
     ) -> Response:
         alias, parsed = chat_completions.parse_request(body)
         call, losses = _capped(caller, parsed.value), parsed.losses
@@ -292,18 +299,19 @@ class _Gateway:
             try:
                 await self._relay(scope, receive, send, tries, encoder, spent)
             finally:
-                self._done(caller, tries)
+                await self._done(caller, holder, tries)
 
         return _Stream(relay)
 
     async def embed(self, request: Request) -> Response:
         caller, routes = await self._spending(request)
-        self._admit(caller)
+        holder = uuid4().hex
+        await self._admit(caller, holder)
         held: list[Tries] = []
         try:
             return await self._embed(request, caller, routes, held)
         finally:
-            self._done(caller, *held)
+            await self._done(caller, holder, *held)
 
     async def _embed(
         self, request: Request, caller: Caller, routes: Routes, held: list[Tries]
@@ -329,7 +337,7 @@ class _Gateway:
         async def work() -> Response:
             async with self._total():
                 while True:
-                    option = self._next(tries, spent)
+                    option = await self._next(tries, spent)
                     try:
                         found = await attempt.embed(
                             self.outbound,
@@ -338,7 +346,7 @@ class _Gateway:
                             embed,
                             self._patient(),
                         )
-                        self._went(tries, Health.AVAILABILITY, ok=True)
+                        await self._went(tries, Health.AVAILABILITY, ok=True)
                         break
                     except UpstreamFailure as failure:
                         if not await self._again(tries, failure):
@@ -440,38 +448,43 @@ class _Gateway:
             raise ApiError(429, "budget_exceeded", text, headers=NO_RETRY)
         return kept
 
-    def _admit(self, caller: Caller) -> None:
+    async def _admit(self, caller: Caller, holder: str) -> None:
         """El ritmo de la clave (T3-04): antes de leer el cuerpo."""
-        if (wait := self.pace.admit(caller.key_id, caller.per_minute, caller.at_once)) is not None:
+        try:
+            wait = await self.shared.admit(caller.key_id, caller.per_minute, caller.at_once, holder)
+        except Unavailable:
+            text = "KronLLM no puede comprobar el ritmo de tu clave ahora: inténtalo de nuevo"
+            raise ApiError(503, "unavailable", text) from None
+        if wait is not None:
             text = (
                 "tu clave supera su ritmo o sus peticiones a la vez: espera lo que dice retry-after"
             )
             raise ApiError(429, "rate_limited", text, headers=_after(wait))
 
-    def _done(self, caller: Caller, *held: Tries) -> None:
+    async def _done(self, caller: Caller, holder: str, *held: Tries) -> None:
         """Libera lo que ocupó la petición: su sitio en la clave y en su último destino."""
         for tries in held:
-            self._free(tries)
-        self.pace.release(caller.key_id, caller.at_once)
+            await self._free(tries)
+        await self.shared.release(caller.key_id, caller.at_once, holder)
 
-    def _free(self, tries: Tries) -> None:
+    async def _free(self, tries: Tries) -> None:
         if tries.holding is not None:
             where, at_once = tries.holding
-            self.pace.release(where, at_once)
             tries.holding = None
+            await self.shared.release(where, at_once, tries.holder)
 
-    def _next(self, tries: Tries, spent: Spent) -> Option:
+    async def _next(self, tries: Tries, spent: Spent) -> Option:
         """El destino del intento que empieza, que se cuenta y se anota. Se salta los cortados
         (T3-03) y los que van al límite de su ritmo (T3-04)."""
-        self._free(tries)
+        await self._free(tries)
         paused: list[float] = []
         busy: list[float] = []
         while True:
             route = tries.options[tries.index].route
             where = _where(tries, tries.options[tries.index])
-            if not self.breakers.closed_for(where, tries.key):
-                paused.append(self.breakers.wait(where, tries.key))
-            elif (wait := self.pace.admit(where, route.per_minute, route.at_once)) is not None:
+            if not await self.shared.closed_for(where, tries.key):
+                paused.append(await self.shared.wait(where, tries.key))
+            elif (wait := await self._pace(where, route, tries.holder)) is not None:
                 busy.append(wait)
             else:
                 tries.holding = (where, route.at_once)
@@ -491,21 +504,28 @@ class _Gateway:
         tracing.attempt(spent.provider, spent.model, spent.attempts)
         return option
 
-    def _went(self, tries: Tries, health: Health, *, ok: bool) -> None:
+    async def _pace(self, where: Hashable, route: Route, holder: str) -> float | None:
+        try:
+            return await self.shared.admit(where, route.per_minute, route.at_once, holder)
+        except Unavailable:
+            text = "KronLLM no puede comprobar el ritmo de ese destino ahora: inténtalo de nuevo"
+            raise ApiError(503, "unavailable", text) from None
+
+    async def _went(self, tries: Tries, health: Health, *, ok: bool) -> None:
         """Lo que dice el intento de ahora sobre la salud de su destino (T3-03). Un fallo cuenta una
         vez por petición y destino: los reintentos no lo multiplican."""
         where = _where(tries, tries.options[tries.index])
         if ok:
-            self.breakers.succeeded(where, tries.key, health)
+            await self.shared.succeeded(where, tries.key, health)
         elif (where, health) not in tries.counted:
             tries.counted.add((where, health))
-            self.breakers.failed(where, tries.key, health)
+            await self.shared.failed(where, tries.key, health)
 
     async def _again(self, tries: Tries, failure: UpstreamFailure) -> bool:
         """Si se puede intentar otra vez, espera lo que toque y dice dónde (T3-02)."""
         tracing.failed(failure.kind.value)
         if failure.kind in UNAVAILABLE:
-            self._went(tries, Health.AVAILABILITY, ok=False)
+            await self._went(tries, Health.AVAILABILITY, ok=False)
         rule = retry.RULES[failure.kind]
         if rule.alert:
             alerts.warning("un proveedor necesita a quien administra: %s", failure.kind.value)
@@ -530,7 +550,7 @@ class _Gateway:
     async def _complete(self, tries: Tries, spent: Spent) -> Response:
         async with self._total():
             while True:
-                option = self._next(tries, spent)
+                option = await self._next(tries, spent)
                 route = option.route
                 try:
                     answer = await attempt.complete(
@@ -546,8 +566,8 @@ class _Gateway:
                         raise
         response = answer.value
         spent.usage = response.usage
-        self._went(tries, Health.AVAILABILITY, ok=True)
-        self._went(tries, Health.QUALITY, ok=useful(response, option.call.response_format))
+        await self._went(tries, Health.AVAILABILITY, ok=True)
+        await self._went(tries, Health.QUALITY, ok=useful(response, option.call.response_format))
         with _already_paid():
             built = chat_completions.build_response(response, route.alias, int(time.time()))
         return _json(built, _dropped((*option.losses, *answer.losses, *response.losses)))
@@ -566,7 +586,7 @@ class _Gateway:
         try:
             async with self._total():
                 while True:
-                    option = self._next(tries, spent)
+                    option = await self._next(tries, spent)
                     route, losses, said = option.route, option.losses, False
                     target = self._target(route)
                     try:
@@ -577,11 +597,11 @@ class _Gateway:
                                 said = said or _says_something(event)
                                 if isinstance(event, Finished):
                                     spent.usage = event.usage
-                                    self._went(tries, Health.AVAILABILITY, ok=True)
+                                    await self._went(tries, Health.AVAILABILITY, ok=True)
                                     good = event.stop is not Stop.FAILED and (
                                         said or event.stop in {Stop.LENGTH, Stop.REFUSED}
                                     )
-                                    self._went(tries, Health.QUALITY, ok=good)
+                                    await self._went(tries, Health.QUALITY, ok=good)
                                 with _already_paid():
                                     data = encoder.feed(event)
                                 if not started:
@@ -695,6 +715,8 @@ class Tries:
     tally: retry.Tally = field(default_factory=retry.Tally)
     # Como ``_total``: todos los intentos y sus esperas caben en el plazo de la petición.
     deadline: float = 0.0
+    # Quién ocupa el hueco de concurrencia, para liberar ese y no otro (T5-02).
+    holder: str = field(default_factory=lambda: uuid4().hex)
 
 
 def _choose(
@@ -836,11 +858,13 @@ def create_app(
     worker: bool = True,
     metrics_token: Secret[str] | None = None,
     traces: Tracing | None = None,
+    shared: Coordinator | None = None,
 ) -> FastAPI:
     """``failing`` dice qué parte de la instancia no está lista. Puede consultar la base.
 
     Sin ``worker`` (papel ``gateway``), no envía avisos: los envía el proceso ``worker``.
-    Sin ``metrics_token``, ``/metrics`` no existe. Sin ``traces``, no hay trazas.
+    Sin ``metrics_token``, ``/metrics`` no existe. Sin ``traces``, no hay trazas. Sin ``shared``,
+    ritmo y cortes viven en este proceso.
     """
     traces = traces or Tracing(None)
     outbound, current = Outbound(private), snapshots()
@@ -852,7 +876,7 @@ def create_app(
         recorder.add(spent, ended)
         metrics.served(_served(spent, ended))
 
-    gateway = _Gateway(current, recorder, outbound, limits)
+    gateway = _Gateway(current, recorder, outbound, limits, shared or Local())
     notifier = Notifier(outbound)
 
     @asynccontextmanager
@@ -867,6 +891,7 @@ def create_app(
             saved = asyncio.to_thread(recorder.close)
             closing = (current.close(), health.close(), gateway.close_budgets(), notifier.close())
             await asyncio.gather(*closing, saved, asyncio.to_thread(traces.close))
+            await gateway.shared.aclose()
             await outbound.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan, redirect_slashes=False)

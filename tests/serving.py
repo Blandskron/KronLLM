@@ -25,6 +25,7 @@ from core.settings import load
 from gateway.app import Limits, create_app
 from gateway.tracing import Tracing
 from installation.health import failing
+from routing.shared import Coordinator
 from tenancy.models import Organization
 from tenancy.services import default_organization
 
@@ -130,15 +131,20 @@ def a_server(mine: Organization, settings: Any) -> Iterator[Serve]:
         limits: Limits | None = None,
         metrics_token: Secret[str] | None = None,
         traces: Tracing | None = None,
+        shared: Coordinator | None = None,
+        key: str | None = None,
         **options: Any,
     ) -> Client:
-        _, key = create_key(mine, "app", **options)
+        if key is None:
+            key = create_key(mine, "app", **options)[1].reveal()
         private = settings.KRONLLM.private_providers
         chosen = limits or Limits()
-        app = create_app(failing, private, chosen, metrics_token=metrics_token, traces=traces)
+        app = create_app(
+            failing, private, chosen, metrics_token=metrics_token, traces=traces, shared=shared
+        )
         context = listening(app)
         running.append(context)
-        return Client(context.__enter__(), key.reveal())
+        return Client(context.__enter__(), key)
 
     yield start
     for context in running:
