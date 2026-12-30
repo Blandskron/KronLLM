@@ -1,2 +1,4 @@
 # Ejemplos copiados tal cual de cada proveedor: Git no toca sus bytes en ningún sistema.
 tests/published/** -text
+# La copia de KronDesignSystem se sirve si su suma coincide: Git no cambia sus finales de línea.
+console/static/** -text
