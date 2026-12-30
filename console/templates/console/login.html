@@ -1,0 +1,17 @@
+{% extends "console/base.html" %}
+{% block title %}Entrar{% endblock %}
+{% block content %}
+<h1>Entrar</h1>
+{% if error %}<p class="k-alert" data-status="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="k-card k-stack">
+  {% csrf_token %}
+  <label class="k-field">Correo
+    <input class="k-input" type="email" name="email" value="{{ email|default:'' }}" autocomplete="username" required>
+  </label>
+  <label class="k-field">Contraseña
+    <input class="k-input" type="password" name="password" autocomplete="current-password" required>
+  </label>
+  <div class="k-row"><button class="k-button">Entrar</button></div>
+</form>
+<p class="k-muted">¿Olvidaste la contraseña? Quien controla el servidor la cambia con «kronllm recover-owner».</p>
+{% endblock %}

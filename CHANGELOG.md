@@ -4,6 +4,7 @@ Versiones `MAYOR.MENOR.PARCHE`. Hasta la 1.0, una versión menor puede romper el
 
 ## Sin publicar
 
+- Consola en `/` del mismo puerto: crear al propietario con el código, entrar, y dar de alta proveedores, alias y claves, y ver el consumo, sin terminal. Con KronDesignSystem 0.2.1, claro u oscuro según el equipo, y sin JavaScript. `kronllm serve --role console` la sirve sola.
 - Réplicas: con `KRONLLM_VALKEY_URL`, varias réplicas de `kronllm serve` comparten en Valkey o Redis el ritmo, la concurrencia y los cortes. Sin él, una segunda réplica con la misma base no arranca y dice por qué. Si Valkey no responde, lo que tiene ritmo da 503 `unavailable`. Dependencia nueva: `redis`.
 - Trazas con OpenTelemetry: con `KRONLLM_OTLP_ENDPOINT`, cada petición es un tramo enviado al colector en OTLP/HTTP, hijo del `traceparent` de la aplicación, con sus intentos como eventos y sin contenido. Un colector caído no frena nada. Dependencias nuevas: `opentelemetry-api` y `opentelemetry-sdk`.
 - Métricas para Prometheus en `/metrics`: peticiones, intentos, tokens, duración, primer token y consumo pendiente, con etiquetas acotadas y sin contenido. Solo existen con `KRONLLM_METRICS_TOKEN_FILE`, y piden ese token como `Bearer`.

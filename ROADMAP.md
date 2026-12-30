@@ -67,7 +67,6 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 | T2-07 | Gemini | — | Igual con la [suya](providers/gemini.py); se decide entre `generateContent` e Interactions | M |
 | T0-06 | Respuestas reales | — | Las pruebas del [modelo canónico](docs/arquitectura.md#modelo-canónico) se repiten con respuestas grabadas de proveedores reales (P-04) | M |
 | T2-09 | Comprobación de capacidades | — | Las capacidades ya se declaran y el catálogo trae, con fecha y origen, las de los modelos más usados de Anthropic, OpenAI, DeepSeek y Mistral; falta comprobar un modelo a petición, que puede costar, y Gemini cuando se cierre T2-07 | S |
-| T2-10 | Consola mínima | — | Proveedores, alias, claves y consumo; la primera respuesta sin terminal; claro y oscuro | L |
 | T2-11 | Ejemplo en .NET | — | Java, Go y LangChain ya están en el manual y la CI los ejecuta; falta .NET, con el paquete `OpenAI` y sus dependencias con hash | S |
 
 ## E3. Aguanta fallos

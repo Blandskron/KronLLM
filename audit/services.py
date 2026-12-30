@@ -16,20 +16,25 @@ class Actor(StrEnum):
     TERMINAL = "terminal"
     # Quien crea al propietario desde el navegador: aún no hay ninguna cuenta.
     SETUP_CODE = "setup_code"
+    # Una persona con sesión en la consola (T2-10). Cuál, lo dice ``by`` en los detalles.
+    CONSOLE = "console"
     # Nadie dijo quién. Mejor eso que atribuirlo a quien no fue.
     UNKNOWN = "unknown"
 
 
 _actor: ContextVar[Actor] = ContextVar("actor", default=Actor.UNKNOWN)
+# El identificador de la cuenta que actúa, cuando se sabe. Nunca su correo.
+_person: ContextVar[str | None] = ContextVar("person", default=None)
 
 
 @contextmanager
-def acting(actor: Actor) -> Iterator[None]:
+def acting(actor: Actor, person: str | None = None) -> Iterator[None]:
     """Lo que se cambie dentro lo hace ``actor``. Lo dice quien recibe la orden, no el servicio."""
-    token = _actor.set(actor)
+    token, who = _actor.set(actor), _person.set(person)
     try:
         yield
     finally:
+        _person.reset(who)
         _actor.reset(token)
 
 
@@ -51,7 +56,7 @@ def record(
         action=action,
         target=target,
         organization_id=organization_id,
-        details=details,
+        details=details if (by := _person.get()) is None else {"by": by, **details},
     )
 
 
