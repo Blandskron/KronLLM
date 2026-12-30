@@ -507,7 +507,7 @@ Uno por despliegue. Cuenta por separado dos clases de fallo:
 
 Con `KRONLLM_VALKEY_URL`, varias réplicas de `gateway` comparten el ritmo, la concurrencia y los cortes, en Valkey o Redis ([código](../core/valkey.py), [reparto](../routing/shared.py), [pruebas](../tests/test_valkey.py)). Se comportan como una sola.
 
-- **Sin él, la segunda réplica no arranca:** la que atiende tiene una fila con arrendamiento en la base, y otra con la misma base se detiene diciendo que falta `KRONLLM_VALKEY_URL` ([código](../gateway/replica.py)). El mismo equipo con el mismo puerto la vuelve a tomar al reiniciarse.
+- **Sin él, la segunda réplica no arranca:** la que atiende tiene una fila con arrendamiento en la base, y otra con la misma base se detiene diciendo que falta `KRONLLM_VALKEY_URL` ([código](../gateway/replica.py)). El mismo equipo con el mismo puerto la vuelve a tomar al reiniciarse, y otro espera hasta 35 segundos a que caduque la de una réplica que murió sin dejarla. Restaurar una copia borra los arrendamientos que traía.
 - **Cada operación es un guion Lua,** con el reloj de Valkey: sin carreras entre réplicas ni relojes que coincidan.
 - **Un hueco de concurrencia caduca solo** al cumplirse el plazo total de una petición más un minuto, si la réplica que lo tenía muere sin liberarlo.
 - **Sin nada legible:** las claves son huellas SHA-256 de lo que identifican. Ni claves de API, ni organizaciones, ni contenido.

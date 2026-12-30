@@ -187,3 +187,20 @@ def test_with_postgresql_it_is_pg_dump(settings: Any, tmp_path: Path) -> None:
     for attempt in (lambda: backup(tmp_path / "x"), lambda: restore(tmp_path / "x", None)):
         with pytest.raises(InstallationError, match="pg_dump"):
             attempt()
+
+
+def test_the_leases_of_the_copied_instance_do_not_come_back(
+    tmp_path: Path, installed: Path
+) -> None:
+    # Un ``serve`` de la instancia copiada tenía el papel de gateway cuando se hizo la copia.
+    with closing(sqlite3.connect(installed / "kronllm.sqlite3")) as database, database:
+        database.execute(
+            "INSERT INTO tenancy_lease (name, holder, expires_at) VALUES (?, ?, ?)",
+            ("gateway", "otro-equipo:8070", "2999-01-01 00:00:00"),
+        )
+    copied = tmp_path / "con-arriendo.sqlite3"
+    ok(installed, "backup", copied)
+    data = empty(tmp_path)
+    ok(data, "restore", copied, "--key", installed / "master.key")
+    with closing(sqlite3.connect(data / "kronllm.sqlite3")) as database:
+        assert database.execute("SELECT COUNT(*) FROM tenancy_lease").fetchone() == (0,)

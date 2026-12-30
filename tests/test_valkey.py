@@ -213,15 +213,15 @@ def test_a_key_with_limits_gets_503_if_valkey_is_down(serve: Serve, upstream: Up
 @pytest.mark.django_db(transaction=True, serialized_rollback=True)
 def test_without_valkey_a_second_replica_does_not_start() -> None:
     first, second, again = Sole(8070), Sole(8071), Sole(8070)
-    assert first.take()
+    assert first.take(patience=0)
     try:
-        assert not second.take()
+        assert not second.take(patience=0)
         # El mismo equipo y puerto, tras reiniciarse, la vuelve a tomar.
-        assert again.take()
+        assert again.take(patience=0)
         again.close()
     finally:
         first.close()
-    assert second.take()
+    assert second.take(patience=0)
     second.close()
     assert "KRONLLM_VALKEY_URL" in ALONE
 

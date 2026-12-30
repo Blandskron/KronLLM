@@ -8,6 +8,7 @@ servidor se reinicia, la vuelve a tomar sin esperar a que caduque.
 
 import logging
 import platform
+import time
 from threading import Event, Thread
 
 from tenancy.lease import hold, release
@@ -16,6 +17,9 @@ log = logging.getLogger("kronllm.replica")
 NAME = "gateway"
 # Segundos. El arrendamiento dura 30: se renueva con margen para un par de fallos de la base.
 RENEW = 10.0
+# Al arrancar, lo que se espera a que caduque el de una réplica que murió sin dejarlo. Una viva
+# lo renueva antes.
+PATIENCE = 35.0
 
 ALONE = (
     "ya hay otra réplica de gateway en marcha con esta base de datos. Para tener varias, todas"
@@ -29,10 +33,13 @@ class Sole:
         self._stop = Event()
         self._thread = Thread(target=self._renew, name="kronllm-replica", daemon=True)
 
-    def take(self) -> bool:
+    def take(self, patience: float = PATIENCE) -> bool:
         """Si esta puede atender. Si sí, empieza a renovar."""
-        if not hold(NAME, self.holder):
-            return False
+        give_up = time.monotonic() + patience
+        while not hold(NAME, self.holder):
+            if time.monotonic() >= give_up:
+                return False
+            time.sleep(1)
         self._thread.start()
         return True
 
