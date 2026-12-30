@@ -48,7 +48,7 @@ Una aplicación con clave válida **no es de confianza**: puede estar comprometi
 
 ## Amenazas y controles
 
-**Hecho** marca lo que ya tiene código y prueba; lo demás está previsto, con la versión en que llega. De A-14 existe la parte que no publica ([prueba](tests/test_supply_chain.py)).
+**Hecho** marca lo que ya tiene código y prueba; lo demás está previsto, con la versión en que llega. De A-14 existe la parte que no publica, y la que publica solo la lanza el propietario a mano desde `main` ([prueba](tests/test_supply_chain.py)).
 
 | ID | Amenaza | Control | Versión |
 |---|---|---|---|
