@@ -3,17 +3,20 @@
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from access.keys import Keys, load_keys
 from catalog.live import Reader, Routes
 from tenancy.live import Live, Unavailable
+from usage.budgets import Budgets, load_budgets
 
 
 @dataclass(frozen=True)
 class Snapshot:
     keys: Keys
     routes: Routes
+    # T4-05: qué presupuestos tocan a cada clave, con los precios de su organización.
+    budgets: Budgets = field(default_factory=Budgets)
 
 
 class Shared[T]:
@@ -51,4 +54,4 @@ class Shared[T]:
 
 def snapshots() -> Shared[Snapshot]:
     reader = Reader()
-    return Shared(lambda: Snapshot(load_keys(), reader.read()), "snapshot")
+    return Shared(lambda: Snapshot(load_keys(), reader.read(), load_budgets()), "snapshot")

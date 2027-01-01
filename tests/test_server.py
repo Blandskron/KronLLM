@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,7 @@ from catalog.models import Credential
 from catalog.services import save_alias, save_provider
 from config import cli
 from core.logs import JsonFormatter
+from core.net import probe
 from core.secret import Secret
 from core.settings import load
 from gateway import chat_completions, snapshot
@@ -73,6 +75,8 @@ ROUTES = [
 ]
 # Sin clave. Añadir una exige decidir aquí que puede verla cualquiera.
 OPEN = [("GET", "/health/live"), ("GET", "/health/ready")]
+# Con su propio token, y solo si se configura (T5-03).
+METRICS = ("GET", "/metrics")
 
 
 def test_every_route_needs_a_key(serve: Serve, upstream: Upstream) -> None:
@@ -80,7 +84,7 @@ def test_every_route_needs_a_key(serve: Serve, upstream: Upstream) -> None:
     app = create_app(failing)
     declared = {(m, r.path) for r in app.routes for m in getattr(r, "methods", ())}  # type: ignore[attr-defined]
     known = {(m, path.replace("asistente", "{alias}")) for m, path in ROUTES}
-    assert declared == known | set(OPEN)
+    assert declared == known | set(OPEN) | {METRICS}
 
     other = client.key[:-1] + ("a" if client.key[-1] != "a" else "b")
     for method, path in ROUTES:
@@ -118,6 +122,55 @@ def test_what_is_listed_is_what_can_be_used(
     assert {answer.status for answer in refused} == {404}
     assert len({answer.body for answer in refused}) == 1
     assert len(upstream.requests) == 1
+
+
+def test_a_local_key_never_reaches_an_external_provider(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T2-01: ni para usarlo ni para listarlo, aunque la clave valga para todos los alias."""
+    save_provider(mine, "casa", "ollama", base_url=f"{upstream.url}/v1", boundary="local")
+    client = serve(local_only=True)
+    upstream.always(chat())
+
+    assert [model["id"] for model in client.send("GET", "/v1/models").json()["data"]] == ["local"]
+    assert client.ask("local").status == 200
+    refused = [client.ask("asistente"), client.send("GET", "/v1/models/asistente")]
+    assert {answer.status for answer in refused} == {404}
+    assert len(upstream.requests) == 1
+    # Si quien administra cambia la frontera, deja de llegar en 5 segundos como mucho.
+    save_provider(mine, "casa", "ollama", base_url=f"{upstream.url}/v1")
+    deadline = time.monotonic() + 10
+    while client.ask("local").status != 404:
+        assert time.monotonic() < deadline
+        time.sleep(0.2)
+
+
+def test_an_alias_with_several_destinations(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T3-01: el preferido si puede cumplirlo, con el permiso y la frontera de cada destino."""
+    save_provider(mine, "casa", "ollama", base_url=f"{upstream.url}/v1", boundary="local")
+    several = [
+        {"provider": "casa", "model": "llama", "tools": False},
+        {"provider": "nube", "model": "modelo-real", "priority": 2},
+    ]
+    save_alias(mine, "mixto", destinations=several, allow_external=True)
+    upstream.always(chat())
+    tools = [{"type": "function", "function": {"name": "f"}}]
+    client, local = serve(), serve(local_only=True)
+
+    assert client.ask("mixto").status == 200
+    assert client.ask("mixto", tools=tools).status == 200
+    assert [request.json()["model"] for request in upstream.requests] == ["llama", "modelo-real"]
+    # Una clave local no llega al destino externo: sin él, nadie admite herramientas.
+    refused = local.ask("mixto", tools=tools)
+    assert (refused.status, refused.error["code"]) == (400, "unsupported_capability")
+    assert local.ask("mixto").status == 200
+    assert len(upstream.requests) == 3
+    # Cada clave ve lo que admiten los destinos a los que llega, sin saber cuáles son.
+    shown = local.send("GET", "/v1/models/mixto").json()["capabilities"]
+    assert shown == {"tools": {"value": False, "source": "declared"}}
+    assert client.send("GET", "/v1/models/mixto").json()["capabilities"] == {}
 
 
 def test_another_organization_is_out_of_reach(
@@ -308,6 +361,33 @@ def test_wrong_embeddings_are_not_sent(
 # --- Lo que no se acepta
 
 
+def test_what_the_model_does_not_admit_is_refused_or_left_out(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T2-09: según lo declarado del alias, y sin llegar al proveedor lo que no cabe."""
+    declared = {"tools": False, "temperature": False, "context_window": 1000}
+    save_alias(mine, "asistente", provider="nube", model="modelo-real", capabilities=declared)
+    upstream.always(chat())
+    client = serve()
+    tools = [{"type": "function", "function": {"name": "f"}}]
+
+    refused = client.ask(tools=tools)
+    assert (refused.status, refused.error["code"]) == (400, "unsupported_capability")
+    assert "tools" in refused.error["message"]
+    too_long = client.ask(max_tokens=2000)
+    assert (too_long.status, too_long.error["code"]) == (400, "context_length_exceeded")
+    assert too_long.error["param"] == "max_tokens"
+    assert upstream.requests == []
+
+    answer = client.ask(temperature=0.3)
+    assert answer.status == 200
+    assert answer.headers["x-kronllm-dropped-params"] == "temperature"
+    assert "temperature" not in upstream.requests[0].json()
+    model = client.send("GET", "/v1/models/asistente").json()
+    assert model["capabilities"]["tools"] == {"value": False, "source": "declared"}
+    assert client.send("GET", "/v1/models/local").json()["capabilities"] == {}
+
+
 def test_a_request_out_of_the_contract_is_not_sent(serve: Serve, upstream: Upstream) -> None:
     client = serve()
     plain = json.dumps(question()).encode()
@@ -389,23 +469,29 @@ FAILURES = {
 }
 
 
+# T3-02: con un solo destino, solo se repite en el mismo lo que con seguridad no se cobró, y si la
+# espera cabe en el plazo. El 429 pide 3 segundos y el plazo es de 2,5: no se repite.
+REPEATED = {Kind.OVERLOADED: 3}
+
+
 @pytest.mark.parametrize("kind", FAILURES)
 def test_a_failure_of_the_provider(serve: Serve, upstream: Upstream, kind: Kind) -> None:
     upstream.always(FAILURES[kind])
-    client = serve()
+    client = serve(replace(Limits(), total=2.5))
     answers = [client.ask(), client.ask(stream=True)]
     answers.append(client.send("POST", "/v1/embeddings", {"model": "asistente", "input": "a"}))
 
     expected = UPSTREAM[kind]
     for answer in answers:
         assert (answer.status, answer.error["code"]) == (expected.status, expected.code)
-        assert (answer.headers.get("x-should-retry") != "false") is expected.again
+        # Lo que ya repitió KronLLM no lo repite además el SDK.
+        again = expected.again and kind not in REPEATED
+        assert (answer.headers.get("x-should-retry") != "false") is again
         assert answer.headers.get("retry-after") == ("3" if kind is Kind.RATE_LIMITED else None)
         assert "Fallo" not in answer.body.decode()  # el texto del proveedor
     if kind is Kind.REJECTED:
         assert "(context_length_exceeded)" in answers[0].error["message"]
-    # Una petición por llamada: nada se repite.
-    assert len(upstream.requests) == 3
+    assert len(upstream.requests) == 3 * REPEATED.get(kind, 1)
 
 
 def test_only_what_surely_was_not_charged_can_be_repeated() -> None:
@@ -612,8 +698,9 @@ def test_a_rotation_that_ends_halfway_through_a_reading(
     monkeypatch.setattr(live, "cipher", late)
     routes = Reader().read()
     assert turns == [[True]]
-    route = routes.find(mine.pk, "asistente")
-    assert route is not None
+    found = routes.find(mine.pk, "asistente")
+    assert found is not None
+    (route,) = found.routes
     assert route.target is not None
     assert route.target.credential is not None
     assert route.target.credential.reveal() == CREDENTIAL
@@ -727,6 +814,20 @@ def test_many_probes_are_one_reading(serve: Serve, monkeypatch: pytest.MonkeyPat
     assert len(looked) <= 2
 
 
+def test_the_container_probe_asks_only_this_machine(
+    serve: Serve, capsys: pytest.CaptureFixture[str]
+) -> None:
+    port = serve().port
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        nobody = unused.getsockname()[1]
+
+    assert (probe(port), probe(nobody), probe(port, "/v1/models")) == (200, None, 401)
+    assert cli.main(["health", "--port", str(port)]) == 0
+    assert cli.main(["health", "--port", str(nobody)]) == 1
+    assert f"no responde en el puerto {nobody}" in capsys.readouterr().err
+
+
 # --- Registro
 
 type Journal = Callable[[], list[dict[str, Any]]]
@@ -789,7 +890,8 @@ def test_a_correlation_is_returned_only_if_it_looks_like_one(
 
 
 def test_a_request_leaves_one_line(serve: Serve, upstream: Upstream, journal: Journal) -> None:
-    upstream.reply(chat(), chat_stream(), cut_stream("Media"), error(429))
+    # Pide esperar más de lo que puede durar la petición: no se repite (T3-02).
+    upstream.reply(chat(), chat_stream(), cut_stream("Media"), error(429, Retry_After="999"))
     client = serve()
     answers = [client.ask(), client.ask(stream=True), client.ask(stream=True), client.ask("local")]
     answers += [client.ask("otro"), client.send("GET", "/v1/models/local")]

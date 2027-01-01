@@ -5,19 +5,23 @@ cifrada con la clave que está retirando.
 """
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.conf import settings
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import QuerySet
 
 from audit.services import record
-from catalog.models import Alias, Credential, Provider
+from catalog.models import Alias, Credential, Destination, Provider, Revision
 from core import master_key
+from core.boundary import Boundary
 from core.cipher import CannotOpen, Cipher, Place, Purpose
 from core.net import NetworkError, destination
 from core.secret import Secret
+from providers.capabilities import FEATURES, LIMITS, written
+from providers.capabilities import read as read_capabilities
 from providers.profiles import PROFILES
 from tenancy.models import Organization
 
@@ -30,6 +34,10 @@ MAX_URL = 500
 
 class CatalogError(Exception):
     """Su texto se puede enseñar. No repite lo escrito: pudo ser una clave fuera de su sitio."""
+
+
+# Los tipos de proveedor que se pueden dar de alta, para quien los ofrece a elegir.
+KINDS: tuple[str, ...] = tuple(PROFILES)
 
 
 def lock() -> None:
@@ -88,9 +96,15 @@ def save_provider(
     *,
     base_url: str | None = None,
     credential: Secret[str] | None = None,
+    boundary: str = Boundary.EXTERNAL,
 ) -> Provider:
-    """Lo crea o lo cambia. Sin ``credential``, y en la misma dirección, conserva la que tenga."""
+    """Lo crea o lo cambia. Sin ``credential``, y en la misma dirección, conserva la que tenga.
+
+    ``boundary`` es si lo enviado sale de la red propia; sin decirlo, sale (ADR-10).
+    """
     _name(name)
+    if boundary not in set(Boundary):
+        raise CatalogError("la frontera de un proveedor es «local» o «external»")
     if (profile := PROFILES.get(kind)) is None:
         raise CatalogError(f"el tipo de proveedor debe ser uno de: {', '.join(PROFILES)}")
     if (chosen := base_url or profile.base_url) is None:
@@ -99,7 +113,7 @@ def save_provider(
     with transaction.atomic():
         lock()
         found = Provider.objects.in_organization(organization).filter(name=name).first()
-        before = None if found is None else (found.kind, found.base_url)
+        before = None if found is None else (found.kind, found.base_url, found.boundary)
         provider = found or Provider(organization=organization, name=name)
         stored = _credentials(provider).exists()
         if credential is None and stored and provider.base_url != url:
@@ -107,11 +121,12 @@ def save_provider(
             raise CatalogError("al cambiar la dirección hay que volver a dar la credencial")
         if credential is None and not stored and profile.needs_credential:
             raise CatalogError(f"un proveedor «{kind}» necesita credencial")
-        provider.kind, provider.base_url = kind, url
+        provider.kind, provider.base_url, provider.boundary = kind, url, Boundary(boundary)
         provider.save()
-        if before != (kind, url):
+        if before != (kind, url, boundary):
             action = "provider.create" if before is None else "provider.update"
-            record(action, name, organization_id=organization.pk, kind=kind, base_url=url)
+            details = {"kind": kind, "base_url": url, "boundary": str(boundary)}
+            record(action, name, organization_id=organization.pk, **details)
         if credential is not None and not _holds(provider, credential):
             sealed = cipher().seal(credential, place(provider))
             Credential.objects.in_organization(organization).update_or_create(
@@ -121,25 +136,261 @@ def save_provider(
     return provider
 
 
-def save_alias(organization: Organization, name: str, *, provider: str, model: str) -> Alias:
-    """Lo crea o cambia adónde lleva. Las aplicaciones no se enteran."""
+# Más que esto no ordena mejor: es más fácil equivocarse.
+MOST_PRIORITY = 100
+MOST_WEIGHT = 1000
+DESTINATION_FIELDS = {
+    *("provider", "model", "priority", "weight", "capabilities", "per_minute", "at_once")
+}
+# Más que esto es lo mismo que no limitar.
+MOST_PACE = 100_000
+type Key = tuple[object, ...]
+
+
+@dataclass(frozen=True)
+class Wanted:
+    """Un destino como lo pide quien administra, antes de buscar su proveedor."""
+
+    provider: str
+    model: str
+    priority: int = 1
+    weight: int = 1
+    capabilities: Mapping[str, bool | int] = field(default_factory=dict)
+    per_minute: int | None = None
+    at_once: int | None = None
+
+    def key(self) -> Key:
+        return (
+            *(self.provider, self.model, self.priority, self.weight),
+            *(_sorted(self.capabilities), self.per_minute or 0, self.at_once or 0),
+        )
+
+
+def _sorted(capabilities: Mapping[str, bool | int]) -> str:
+    return ",".join(written(capabilities))
+
+
+def save_alias(
+    organization: Organization,
+    name: str,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    capabilities: Mapping[str, object] | None = None,
+    destinations: Sequence[object] | None = None,
+    allow_external: bool = False,
+    retry_uncertain: bool = False,
+) -> Alias:
+    """Lo crea o publica otra revisión, si cambia adónde lleva. Las aplicaciones no se enteran.
+
+    Con un destino, ``provider``, ``model`` y ``capabilities``; con varios, ``destinations``
+    (T3-01). ``capabilities`` es lo que admite el modelo; sin darlas, se desconoce (ADR-08).
+    ``allow_external`` deja mezclar destinos locales y externos (ADR-10), y ``retry_uncertain``,
+    probar otro destino tras un fallo que pudo cobrarse (ADR-09).
+    """
     _name(name)
-    if not MODEL.fullmatch(model):
-        raise CatalogError("el modelo se escribe como lo llama su proveedor, sin espacios")
+    wanted = _wanted(provider, model, capabilities, destinations)
     with transaction.atomic():
         lock()
-        target = find_provider(organization, provider)
+        found = {item.provider: find_provider(organization, item.provider) for item in wanted}
+        boundaries = {found[item.provider].boundary for item in wanted}
+        if len(boundaries) > 1 and not allow_external:
+            raise CatalogError(
+                "mezcla proveedores locales y externos: si puede salir de tu red, declara "
+                "allow_external = true"
+            )
         aliases = Alias.objects.in_organization(organization)
-        before = aliases.filter(name=name).values_list("provider_id", "model").first()
-        alias, _ = aliases.update_or_create(
-            name=name,
-            defaults={"provider": target, "model": model},
-            create_defaults={"organization": organization, "provider": target, "model": model},
+        alias = aliases.filter(name=name).first()
+        before = _published(organization, alias) if alias else None
+        if before == (sorted(item.key() for item in wanted), allow_external, retry_uncertain):
+            return alias  # type: ignore[return-value]
+        if alias is None:
+            alias = aliases.create(organization=organization, name=name, revision=1)
+            number = 1
+        else:
+            known = Revision.objects.in_organization(organization).filter(alias=alias)
+            number = (known.aggregate(models.Max("number"))["number__max"] or 0) + 1
+        revision = Revision.objects.create(
+            organization=organization,
+            alias=alias,
+            number=number,
+            allow_external=allow_external,
+            retry_uncertain=retry_uncertain,
         )
-        if before != (target.pk, model):
-            action = "alias.create" if before is None else "alias.update"
-            record(action, name, organization_id=organization.pk, provider=provider, model=model)
+        Destination.objects.in_organization(organization).bulk_create(
+            Destination(
+                organization=organization,
+                revision=revision,
+                provider=found[item.provider],
+                model=item.model,
+                priority=item.priority,
+                weight=item.weight,
+                capabilities=dict(item.capabilities),
+                per_minute=item.per_minute,
+                at_once=item.at_once,
+            )
+            for item in wanted
+        )
+        alias.revision = number
+        alias.save(update_fields=["revision"])
+        action = "alias.create" if before is None else "alias.update"
+        details = _said(wanted, before)
+        if retry_uncertain:
+            details["retry_uncertain"] = "true"
+        record(action, name, organization_id=organization.pk, **details, revision=number)
     return alias
+
+
+def _wanted(
+    provider: str | None,
+    model: str | None,
+    capabilities: Mapping[str, object] | None,
+    destinations: Sequence[object] | None,
+) -> list[Wanted]:
+    if destinations is None:
+        if provider is None or model is None:
+            raise CatalogError("un alias lleva provider y model, o destinations")
+        destinations = [{"provider": provider, "model": model, "capabilities": capabilities or {}}]
+    elif provider is not None or model is not None or capabilities:
+        raise CatalogError(
+            "con destinations, provider, model y las capacidades van dentro de cada destino"
+        )
+    if not destinations:
+        raise CatalogError("destinations necesita al menos un destino")
+    wanted = []
+    for number, entry in enumerate(destinations, start=1):
+        where = f"destino {number}: " if len(destinations) > 1 else ""
+        if not isinstance(entry, Mapping):
+            raise CatalogError(f"{where}cada destino es una tabla con provider y model")
+        if unknown := sorted(set(entry) - DESTINATION_FIELDS - {*FEATURES, *LIMITS}):
+            raise CatalogError(f"{where}no admite {', '.join(unknown)}")
+        named, served = entry.get("provider"), entry.get("model")
+        if not isinstance(named, str) or not isinstance(served, str):
+            raise CatalogError(f"{where}provider y model son textos entre comillas")
+        if not MODEL.fullmatch(served):
+            raise CatalogError(
+                f"{where}el modelo se escribe como lo llama su proveedor, sin espacios"
+            )
+        priority = _count(entry.get("priority", 1), "priority", MOST_PRIORITY, where)
+        weight = _count(entry.get("weight", 1), "weight", MOST_WEIGHT, where)
+        paces = [entry.get(name) for name in ("per_minute", "at_once")]
+        per_minute, at_once = (
+            None if value is None else _count(value, name, MOST_PACE, where)
+            for value, name in zip(paces, ("per_minute", "at_once"), strict=True)
+        )
+        declared = {k: v for k, v in entry.items() if k in FEATURES or k in LIMITS}
+        inner = entry.get("capabilities") or {}
+        if not isinstance(inner, Mapping):
+            raise CatalogError(f"{where}capabilities es una tabla")
+        try:
+            known = read_capabilities({**inner, **declared})
+        except ValueError as error:
+            raise CatalogError(f"{where}{error}") from None
+        wanted.append(Wanted(named, served, priority, weight, known, per_minute, at_once))
+    if len({(item.provider, item.model) for item in wanted}) < len(wanted):
+        raise CatalogError("hay un destino repetido: mismo proveedor y modelo")
+    return wanted
+
+
+def _count(value: object, name: str, most: int, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= most:
+        raise CatalogError(f"{where}{name} es un número entero entre 1 y {most}")
+    return value
+
+
+def _published(organization: Organization, alias: Alias) -> tuple[list[Key], bool, bool] | None:
+    """Lo que dice la revisión en uso, para comparar con lo pedido."""
+    revisions = Revision.objects.in_organization(organization)
+    revision = revisions.filter(alias=alias, number=alias.revision).first()
+    if revision is None:
+        return None
+    destinations = Destination.objects.in_organization(organization)
+    rows = destinations.filter(revision=revision).select_related("provider")
+    keys = sorted(
+        Wanted(
+            row.provider.name,
+            row.model,
+            row.priority,
+            row.weight,
+            row.capabilities,
+            row.per_minute,
+            row.at_once,
+        ).key()
+        for row in rows
+    )
+    return keys, revision.allow_external, revision.retry_uncertain
+
+
+def _said(
+    wanted: list[Wanted], before: tuple[list[Key], bool, bool] | None
+) -> dict[str, str | list[str]]:
+    """Para el registro: el destino, si es uno; si son varios, cada uno en una línea."""
+    plain = all(item.per_minute is None and item.at_once is None for item in wanted)
+    if len(wanted) == 1 and wanted[0].priority == wanted[0].weight == 1 and plain:
+        (only,) = wanted
+        details: dict[str, str | list[str]] = {"provider": only.provider, "model": only.model}
+        if only.capabilities or (before and any(key[4] for key in before[0])):
+            details["capabilities"] = written(only.capabilities)
+        return details
+    lines = [
+        f"{item.provider}/{item.model} priority={item.priority} weight={item.weight}"
+        + (f" {_sorted(item.capabilities)}" if item.capabilities else "")
+        + (f" per_minute={item.per_minute}" if item.per_minute else "")
+        + (f" at_once={item.at_once}" if item.at_once else "")
+        for item in wanted
+    ]
+    return {"destinations": lines}
+
+
+def published(alias: Alias) -> list[Destination]:
+    """Los destinos de la revisión en uso, el preferido primero."""
+    rows = Destination.objects.in_organization(alias.organization).filter(
+        revision__alias=alias, revision__number=alias.revision
+    )
+    return list(rows.select_related("provider").order_by("priority", "provider__name", "model"))
+
+
+def use_revision(organization: Organization, name: str, number: int) -> Alias:
+    """Volver atrás, o adelante: el alias pasa a usar esa revisión, que ya existía."""
+    with transaction.atomic():
+        lock()
+        alias = Alias.objects.in_organization(organization).filter(name=name).first()
+        if alias is None:
+            raise CatalogError("no hay ningún alias con ese nombre")
+        revisions = Revision.objects.in_organization(organization).filter(alias=alias)
+        revision = revisions.filter(number=number).first()
+        if revision is None:
+            known = ", ".join(
+                str(n) for n in revisions.order_by("number").values_list("number", flat=True)
+            )
+            raise CatalogError(f"ese alias no tiene esa revisión. Tiene: {known}")
+        destinations = Destination.objects.in_organization(organization).filter(revision=revision)
+        boundaries = set(destinations.values_list("provider__boundary", flat=True))
+        if len(boundaries) > 1 and not revision.allow_external:
+            raise CatalogError("esa revisión mezcla ahora proveedores locales y externos")
+        if alias.revision != number:
+            alias.revision = number
+            alias.save(update_fields=["revision"])
+            record("alias.use", name, organization_id=organization.pk, revision=number)
+    return alias
+
+
+def revisions(organization: Organization, name: str) -> list[tuple[int, bool, list[str]]]:
+    """Las de un alias, de la más nueva a la más vieja: número, si es la de ahora y sus destinos."""
+    alias = Alias.objects.in_organization(organization).filter(name=name).first()
+    if alias is None:
+        raise CatalogError("no hay ningún alias con ese nombre")
+    rows = (
+        Destination.objects.in_organization(organization)
+        .filter(revision__alias=alias)
+        .select_related("provider", "revision")
+        .order_by("-revision__number", "priority", "provider__name", "model")
+    )
+    found: dict[int, list[str]] = {}
+    for row in rows:
+        line = f"{row.provider.name}/{row.model} priority={row.priority} weight={row.weight}"
+        found.setdefault(row.revision.number, []).append(line)
+    return [(number, number == alias.revision, lines) for number, lines in found.items()]
 
 
 def check_aliases(organization: Organization, names: Collection[str]) -> None:
@@ -204,6 +455,17 @@ def _unreadable(provider: Provider, error: CannotOpen) -> CatalogError:
 
 def has_credentials() -> bool:
     return Credential.objects.across_organizations().exists()
+
+
+def unreadable_credentials() -> list[str]:
+    """Los proveedores cuya credencial no abre la clave maestra. Solo mira: no cambia nada."""
+    opener, names = cipher(), []
+    for row in Credential.objects.across_organizations().select_related("provider"):
+        try:
+            opener.open(row.sealed, place(row.provider))
+        except CannotOpen:
+            names.append(row.provider.name)
+    return sorted(names)
 
 
 def renew_credentials() -> int:

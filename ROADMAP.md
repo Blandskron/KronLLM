@@ -38,7 +38,7 @@ Las pruebas usan proveedores **simulados**. Las llamadas reales van aparte, con 
 
 **Se nota en que** un agente sin contexto recibe un proyecto con Docker y la frase «integra KronLLM», y la aplicación acaba respondiendo.
 
-Así debe quedar el camino. Las órdenes de KronLLM ya existen; el Compose, no:
+Así debe quedar el camino. Ya funciona con el Compose del repositorio; con la imagen publicada, no:
 
 ```bash
 docker compose up -d --wait                            # un contenedor, sin nada más
@@ -48,10 +48,9 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T1-11 | Compose y copia | — | Un servicio y un volumen; arranca a la primera en Windows, macOS y Linux, con Ollama en el equipo o una clave de proveedor; copia y restauración con la clave maestra | M |
-| T1-15 | Manual ejecutable | T1-11 | La CI ejecuta cada orden de [integrar](docs/integrar.md); ejemplos en Python y JavaScript; `kronllm guide` lo escribe sin clonar el repositorio; cada error trae un código que el manual explica | M |
-| T1-16 | Prueba con agentes | T1-15 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
-| T1-17 | Publicar la 0.1 | todas | Imagen firmada, SBOM y ficha de Docker Hub; pendientes P-01, P-03 y P-05 resueltos; autorización del propietario | S |
+| T1-11 | Compose en Windows y macOS | — | El [Compose](compose.yaml), con su copia, ya se comprueba en Linux. Falta que arranque a la primera en Windows y macOS, con Ollama en el equipo o una clave de proveedor, y medir allí cuánto tarda | S |
+| T1-16 | Prueba con agentes | T1-11 | Tres proyectos de muestra (Python, Node y uno sin modelos) y tres intentos en cada uno, sin ayuda; se publican el tiempo, los fallos y qué se corrigió en el manual | M |
+| T1-17 | Publicar la 0.1 | todas | Autorizada por el propietario el 2026-12-30. Los flujos de publicación y de la ficha ya están; faltan P-01 y P-03, el token de Docker Hub para P-05 y lanzar los dos flujos desde `main` | S |
 
 **«En segundos» se mide, no se promete:** T1-11 mide lo que tarda KronLLM en estar listo y T1-16, lo que tarda el agente.
 
@@ -61,30 +60,20 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T2-01 | Frontera de datos | — | Todo destino es `local` o `external`; una clave limitada a `local` no llega a un externo por ningún alias ([ADR-10](docs/arquitectura.md#adr-10)) | S |
-| T2-02 | Piloto en KronLearn | T2-01 | Solo con entorno; su modo JSON funciona; sin consentimiento, nada sale | S |
-| T2-03 | Piloto en KronDocs | T2-01 | Su administración deja elegir `openai_compatible`, que hoy solo leen sus servicios; chat con streaming y agentes con herramientas | M |
-| T2-04 | Piloto en KronFlow | T2-01 | Su dirección pasa a ser configurable; se respeta `allow_external_ai_transfer` | M |
+| T2-02 | Piloto en KronLearn | — | Solo con entorno; su modo JSON funciona; sin consentimiento, nada sale | S |
+| T2-03 | Piloto en KronDocs | — | Su administración deja elegir `openai_compatible`, que hoy solo leen sus servicios; chat con streaming y agentes con herramientas | M |
+| T2-04 | Piloto en KronFlow | — | Su dirección pasa a ser configurable; se respeta `allow_external_ai_transfer` | M |
 | T2-05 | Conexión desde KronRAG | — | Chat y embeddings, con `dimensions` y `encoding_format` | S |
-| T2-06 | Anthropic | — | La [traducción](providers/messages.py) existente envía y recibe; razonamiento intacto; tokens de caché contados | M |
 | T2-07 | Gemini | — | Igual con la [suya](providers/gemini.py); se decide entre `generateContent` e Interactions | M |
 | T0-06 | Respuestas reales | — | Las pruebas del [modelo canónico](docs/arquitectura.md#modelo-canónico) se repiten con respuestas grabadas de proveedores reales (P-04) | M |
-| T2-08 | Azure OpenAI, Mistral, DeepSeek, Hugging Face, vLLM y LM Studio | — | Un archivo de datos por proveedor y su prueba, sin tocar el núcleo | M |
-| T2-09 | Capacidades | T2-06 | Se sabe qué admite cada modelo y de dónde sale el dato; [lo no admitido](docs/arquitectura.md#parámetros-no-admitidos) se rechaza o se avisa; lo que no cabe en el contexto no se envía | M |
-| T2-10 | Consola mínima | — | Proveedores, alias, claves y consumo; la primera respuesta sin terminal; claro y oscuro | L |
-| T2-11 | Ejemplos en Java, .NET, Go y LangChain | — | Cada uno se ejecuta en la CI contra la imagen | M |
+| T2-09 | Comprobación de capacidades | — | Las capacidades ya se declaran y el catálogo trae, con fecha y origen, las de los modelos más usados de Anthropic, OpenAI, DeepSeek y Mistral; falta comprobar un modelo a petición, que puede costar, y Gemini cuando se cierre T2-07 | S |
+| T2-11 | Ejemplo en .NET | — | Java, Go y LangChain ya están en el manual y la CI los ejecuta; falta .NET, con el paquete `OpenAI` y sus dependencias con hash | S |
 
 ## E3. Aguanta fallos
 
 **Se nota en que** se apaga un proveedor bajo carga y la aplicación sigue respondiendo, sin pagar dos veces. Sustituye las cadenas de respaldo que KronLearn mantiene por su cuenta.
 
-| ID | Tarea | Depende | Terminada cuando | Tamaño |
-|---|---|---|---|---|
-| T3-01 | Alias con varios destinos | — | Prioridad y peso; publicar y volver atrás; permiso y frontera comprobados en cada destino | M |
-| T3-02 | Reintentos y fallback | T3-01 | Cada fila de [la tabla](docs/arquitectura.md#qué-se-reintenta) tiene su prueba; dos como máximo; cada intento, contado | L |
-| T3-03 | Cortes | T3-02 | Abre, prueba y cierra por destino; cuentan también las respuestas vacías o que incumplen el esquema; una sola clave no lo abre para las demás | M |
-| T3-04 | Ritmo y concurrencia | — | Por clave y destino; `retry-after` en el 429 | M |
-| T3-05 | Duplicados | T3-02 | Con `Idempotency-Key`, de varias simultáneas solo una llega al proveedor; la misma clave con otro cuerpo es 422 | S |
+Sin tareas pendientes: lo hecho está en el [CHANGELOG](CHANGELOG.md), a la espera de publicar la 0.3.
 
 ## E4. Varios equipos
 
@@ -92,15 +81,8 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T4-01 | Roles y permisos | — | Una sola decisión, que deniega por defecto; nadie concede lo que no tiene | L |
-| T4-02 | Varias organizaciones y proyectos | T4-01 | La prueba de cruce recorre todas las rutas y listados | M |
-| T4-03 | Entrar con OpenID Connect | T4-01 | KronIAM y otro proveedor; el propietario local sigue entrando | M |
-| T4-04 | Precios con versión | — | Origen y vigencia; lo desconocido no es cero | M |
-| T4-05 | Presupuestos | T4-04 | Reserva previa por organización, proyecto y clave; exactos en los dos motores | L |
-| T4-06 | Avisos de consumo | T4-05 | Correo o webhook firmado, una vez por umbral | S |
-| T4-07 | Mínimos de la organización | T4-02 | Modelos, frontera y topes que un proyecto solo puede endurecer | M |
-| T4-08 | API de administración y auditoría | T4-01 | Lo mismo que la consola; historial con filtros y exportación | M |
-| T4-09 | Panel de consumo y zona de pruebas | T4-04 | Por proyecto, modelo y proveedor; CSV; comparar dos modelos | M |
+| T4-03 | Entrar con OpenID Connect | — | KronIAM y otro proveedor; el propietario local sigue entrando | M |
+| T4-09 | Panel de consumo y zona de pruebas | — | Por proyecto, modelo y proveedor; CSV; comparar dos modelos | M |
 
 ## E5. Producción
 
@@ -108,13 +90,9 @@ docker compose exec -T kronllm kronllm keys create app # escribe la clave, y sol
 
 | ID | Tarea | Depende | Terminada cuando | Tamaño |
 |---|---|---|---|---|
-| T5-01 | Procesos separados | — | `gateway` no contiene la consola; un solo `worker` activo | M |
-| T5-02 | Réplicas con Valkey o Redis | T5-01 | Límites y cortes compartidos; sin él, la segunda réplica no arranca y dice por qué | L |
-| T5-03 | Métricas y trazas | — | Prometheus y OpenTelemetry; sin contenido, probado; un colector caído no frena nada | M |
-| T5-04 | Retención | T5-01 | Plazos por tipo de dato; se comprueba que desaparece | S |
 | T5-05 | Actualizar y recuperar | — | De la 0.1 a esta; de SQLite a PostgreSQL; restaurar en vacío | M |
-| T5-06 | Carga | T5-02 | Método, equipo y latencia añadida publicados | M |
-| T5-07 | Kubernetes | T5-02 | Manifiestos probados en CI; parar no corta un stream | M |
+| T5-06 | Carga | — | Método, equipo y latencia añadida publicados | M |
+| T5-07 | Kubernetes | — | Manifiestos probados en CI; parar no corta un stream | M |
 
 ## E6. Contrato estable
 

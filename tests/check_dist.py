@@ -12,9 +12,18 @@ from architecture import packages
 
 ROOT = Path(__file__).parent.parent
 SDIST_METADATA = {"PKG-INFO", "pyproject.toml", ".gitignore", "README.md", "LICENSE", "NOTICE"}
+# Lo que escribe «kronllm guide», y de dónde sale.
+MANUAL = {"installation/manual/integrar.md", "installation/manual/compose.yaml"}
+SDIST_MANUAL = {"docs/integrar.md", "compose.yaml"}
+
+
+# Las páginas de la consola y su copia de KronDesignSystem (T2-10, ADR-17).
+CONSOLE = ("console/templates/console/", "console/static/kds/")
 
 
 def _is_product(name: str) -> bool:
+    if name.startswith(CONSOLE):
+        return True
     return name.partition("/")[0] in packages(ROOT) and name.endswith(".py")
 
 
@@ -22,10 +31,13 @@ def unexpected(archive: Path) -> list[str]:
     if archive.suffix == ".whl":
         with zipfile.ZipFile(archive) as wheel:
             names = wheel.namelist()
-        return [n for n in names if not _is_product(n) and ".dist-info/" not in n]
+        return [
+            n for n in names if not _is_product(n) and ".dist-info/" not in n and n not in MANUAL
+        ]
     with tarfile.open(archive) as sdist:
         names = [m.name.partition("/")[2] for m in sdist.getmembers() if not m.isdir()]
-    return [n for n in names if not _is_product(n) and n not in SDIST_METADATA]
+    known = SDIST_METADATA | SDIST_MANUAL
+    return [n for n in names if not _is_product(n) and n not in known]
 
 
 def main(folder: Path) -> int:

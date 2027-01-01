@@ -15,10 +15,10 @@ from django.db import IntegrityError, connection, models, transaction
 from django.db.models import ProtectedError
 from django.test.utils import CaptureQueriesContext
 
-from access.models import AttemptCounter, User
+from access.models import AdminToken, AttemptCounter, User
 from audit.models import AuditEvent
 from installation.models import Installation
-from tenancy.models import Organization, OrganizationOwned, Project
+from tenancy.models import Lease, Organization, OrganizationOwned, Project
 from tenancy.scope import UnscopedQuery
 from tenancy.services import default_organization, default_project
 
@@ -28,10 +28,12 @@ pytestmark = pytest.mark.django_db
 # Tablas que no son de ningún cliente. Añadir una exige decir aquí por qué.
 PLATFORM: set[type[models.Model]] = {
     Organization,
-    User,  # una persona puede estar en varias; su lugar en cada una será un rol (T4-01)
+    User,  # una persona puede estar en varias; su lugar en cada una es un rol (Membership)
     Session,  # es de una persona
+    AdminToken,  # como la sesión: vale lo que valga su cuenta en cada organización
     AttemptCounter,  # cuenta antes de saber quién es
     Installation,  # de la instancia
+    Lease,  # quién hace los trabajos de la instancia
     AuditEvent,  # también anota lo de la instancia, y sobrevive a lo que describe
     # Vienen con «django.contrib.auth» y no se usan: aquí los permisos los decide «access».
     *(Group, Permission, ContentType),
@@ -43,6 +45,11 @@ ACROSS: set[str] = {
     "catalog/live.py",  # la copia en memoria sirve a todas; «Routes» acota al buscar
     "catalog/services.py",  # la clave maestra es una para toda la instancia
     "usage/recorder.py",  # un lote lleva peticiones de varias, cada una con la suya
+    "usage/budgets.py",  # como el lote: cada presupuesto y reserva, por su clave primaria
+    "catalog/webhooks.py",  # la clave maestra es una para toda la instancia
+    "access/policy.py",  # como las claves: cada una lleva los mínimos de su organización
+    "usage/retention.py",  # el plazo es de la instancia
+    "console/views.py",  # de quién es miembro una cuenta, antes de saber su organización
 }
 
 

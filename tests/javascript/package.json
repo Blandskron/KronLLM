@@ -1,0 +1,9 @@
+{
+  "name": "kronllm-ejemplos",
+  "private": true,
+  "description": "El SDK oficial de OpenAI para ejecutar en la CI el ejemplo en JavaScript de docs/integrar.md",
+  "type": "module",
+  "dependencies": {
+    "openai": "7.82.1"
+  }
+}

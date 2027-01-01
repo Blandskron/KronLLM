@@ -1,0 +1,42 @@
+{% extends "console/base.html" %}
+{% block title %}API{% endblock %}
+{% block content %}
+<h1>Tokens de la API de administración</h1>
+<p>Para usar <code>/api/v1</code> desde un programa. Cada token es tuyo y puede lo mismo que tu cuenta. Una clave de aplicación no sirve para esto.</p>
+{% if created %}
+<div class="k-alert" data-status="success" role="status">
+  <p>Token «{{ created.0 }}». Cópialo ahora: no se vuelve a enseñar.</p>
+  <pre><code>{{ created.1 }}</code></pre>
+</div>
+{% endif %}
+{% if revoked %}<p class="k-alert" data-status="success" role="status">Revocado el token «{{ revoked }}».</p>{% endif %}
+{% if error %}<p class="k-alert" data-status="error" role="alert">{{ error }}</p>{% endif %}
+<div class="k-scroll" tabindex="0" role="region" aria-label="Tokens">
+  <table class="k-table">
+    <caption>Tus tokens</caption>
+    <thead><tr><th scope="col">Identificador</th><th scope="col">Para qué</th><th scope="col">Caduca</th><th scope="col">Usado</th><th scope="col">Estado</th><th scope="col">Revocar</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td><code>{{ row }}</code></td><td>{{ row.name }}</td><td>{{ row.expires_at|date:"Y-m-d" }}</td><td>{{ row.used_at|date:"Y-m-d H:i"|default:"nunca" }}</td>
+        <td><span class="k-badge" data-status="{% if row.state == 'activo' %}success{% else %}error{% endif %}">{{ row.state }}</span></td>
+        <td>{% if row.state == 'activo' %}<form method="post">{% csrf_token %}<button class="k-button" data-variant="danger" name="revoke" value="{{ row }}">Revocar {{ row }}</button></form>{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="6">Todavía no tienes ninguno.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<form method="post" class="k-card k-stack">
+  {% csrf_token %}
+  <h2>Crear un token</h2>
+  <label class="k-field">Para qué lo usarás
+    <input class="k-input" name="name" required maxlength="63">
+  </label>
+  <label class="k-field">Caduca a los
+    <select class="k-input" name="days">{% for days in lifetimes %}<option value="{{ days }}"{% if days == 30 %} selected{% endif %}>{{ days }} días</option>{% endfor %}</select>
+  </label>
+  <div class="k-row"><button class="k-button">Crear</button></div>
+</form>
+{% endblock %}

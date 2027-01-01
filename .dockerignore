@@ -1,16 +1,22 @@
 # Lista de permitidos: lo que no aparece aquí no llega a la construcción.
 *
 !access
+!api
 !audit
 !catalog
 !config
+!console
 !core
 !gateway
 !installation
 !protocol
 !providers
+!routing
 !tenancy
 !usage
+# Para «kronllm guide».
+!docs/integrar.md
+!compose.yaml
 !pyproject.toml
 !uv.lock
 !LICENSE

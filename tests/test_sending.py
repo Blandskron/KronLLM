@@ -56,14 +56,29 @@ from protocol.model import (
     Usage,
 )
 from providers.adapter import Adapter, Target
-from providers.profiles import PROFILES
+from providers.chat_completions import Dialect
+from providers.compatible import Compatible
+from providers.profiles import PROFILES, is_listed
 
 CREDENTIAL = "sk-inventada-para-la-prueba"
 PRIVATE = "texto privado de la cuenta"
 QUICK = Timeouts(connect=2, idle=5)
-every = pytest.mark.parametrize("kind", PROFILES)
+# Los que hablan Chat Completions. Anthropic tiene las suyas, en test_anthropic.py.
+COMPATIBLE = [kind for kind, profile in PROFILES.items() if isinstance(profile.adapter, Compatible)]
+every = pytest.mark.parametrize("kind", COMPATIBLE)
 both = pytest.mark.parametrize("streaming", [False, True], ids=["entera", "streaming"])
 USED = Usage(input=7, output=2)
+
+
+def dialect(kind: str) -> Dialect:
+    adapter = PROFILES[kind].adapter
+    assert isinstance(adapter, Compatible)
+    return adapter.dialect
+
+
+# Los que entienden un esquema para la respuesta, y los que enseñan su razonamiento.
+SCHEMAS = [kind for kind in COMPATIBLE if "json_schema" not in dialect(kind).ignores]
+REASONING = [kind for kind in COMPATIBLE if dialect(kind).reasoning_field]
 
 
 def target(upstream: Upstream) -> Target:
@@ -134,8 +149,11 @@ def test_chat(upstream: Upstream, kind: str, streaming: bool) -> None:
     assert request.headers["content-type"] == "application/json"
     body = request.json()
     assert body["model"] == "modelo"
-    # Sin pedirlo, el consumo de un stream no llega y no se podría contabilizar.
-    expected = {"stream": True, "stream_options": {"include_usage": True}} if streaming else {}
+    # Sin pedirlo, el consumo de un stream no llega y no se podría contabilizar. Mistral lo da
+    # sin pedirlo.
+    expected: dict[str, Any] = {"stream": True} if streaming else {}
+    if streaming and dialect(kind).asks_stream_usage:
+        expected["stream_options"] = {"include_usage": True}
     assert {name: value for name, value in body.items() if name.startswith("stream")} == expected
 
 
@@ -195,7 +213,7 @@ def test_embeddings(upstream: Upstream, kind: str, in_base64: bool) -> None:
     (request,) = upstream.requests
     assert request.path == "/v1/embeddings"
     assert request.headers["authorization"] == f"Bearer {CREDENTIAL}"
-    form = {} if kind == "openai-compatible" else {"encoding_format": "base64"}
+    form = {"encoding_format": "base64"} if dialect(kind).base64_vectors else {}
     assert request.json() == {"model": "modelo", "input": ["uno", "dos"], **form}
 
 
@@ -310,7 +328,7 @@ def test_any_json(upstream: Upstream, kind: str, streaming: bool) -> None:
     assert upstream.requests[0].json()["response_format"] == {"type": "json_object"}
 
 
-@every
+@pytest.mark.parametrize("kind", SCHEMAS)
 def test_a_schema_for_the_answer(upstream: Upstream, kind: str) -> None:
     upstream.reply(chat("{}"))
     adapter, where = PROFILES[kind].adapter, target(upstream)
@@ -330,7 +348,7 @@ def test_a_schema_for_the_answer(upstream: Upstream, kind: str) -> None:
     assert list(sent["json_schema"]["schema"]["properties"]) == ["zona", "grados"]
 
 
-@every
+@pytest.mark.parametrize("kind", SCHEMAS)
 @pytest.mark.parametrize("what", ["streaming", "herramientas"])
 def test_groq_does_not_combine_a_schema(upstream: Upstream, kind: str, what: str) -> None:
     streaming = what == "streaming"
@@ -356,23 +374,69 @@ def test_the_size_of_a_vector(upstream: Upstream, kind: str) -> None:
         assert upstream.requests == []
     else:
         convert(upstream, kind, embed)
-        assert upstream.requests[0].json()["dimensions"] == 2
+        assert upstream.requests[0].json()[dialect(kind).dimensions_field] == 2
+
+
+@every
+def test_the_seed_uses_the_name_each_one_documents(upstream: Upstream, kind: str) -> None:
+    upstream.reply(chat())
+    send(upstream, kind, Call(ask().messages, seed=7))
+    body = upstream.requests[0].json()
+    assert {key: value for key, value in body.items() if "seed" in key} == {
+        dialect(kind).seed_field: 7
+    }
+
+
+@pytest.mark.parametrize("kind", sorted(set(COMPATIBLE) - set(SCHEMAS)))
+def test_without_schemas_any_json_is_not_enough(upstream: Upstream, kind: str) -> None:
+    upstream.reply(chat("{}"))
+    call = Call(ask().messages, response_format=FORECAST)
+    with pytest.raises(CannotExpress, match="json_schema"):
+        send(upstream, kind, call)
+    assert upstream.requests == []
+
+
+# Dónde está cada uno y si pide credencial. Sin dirección, cada instalación pone la suya.
+WHERE = {
+    "azure-openai": (None, True),
+    "mistral": ("https://api.mistral.ai/v1", True),
+    "deepseek": ("https://api.deepseek.com", True),
+    "huggingface": ("https://router.huggingface.co/v1", True),
+    "vllm": (None, False),
+    "lmstudio": (None, False),
+}
+
+
+@pytest.mark.parametrize(("kind", "where"), WHERE.items())
+def test_where_each_one_is(kind: str, where: tuple[str | None, bool]) -> None:
+    profile = PROFILES[kind]
+    assert (profile.base_url, profile.needs_credential) == where
+
+
+def test_a_model_can_name_who_runs_it() -> None:
+    models = {"deepseek-ai/DeepSeek-V4-Pro"}
+    assert is_listed("huggingface", "deepseek-ai/DeepSeek-V4-Pro:fastest", models)
+    assert is_listed("huggingface", "deepseek-ai/DeepSeek-V4-Pro", models)
+    assert not is_listed("huggingface", "otro:fastest", models)
+    assert not is_listed("openai", "deepseek-ai/DeepSeek-V4-Pro:x", models)
 
 
 @every
 def test_the_output_limit_uses_the_name_each_one_documents(upstream: Upstream, kind: str) -> None:
     upstream.reply(chat())
     send(upstream, kind, Call(ask().messages, max_output_tokens=50))
-    name = "max_tokens" if kind == "openai-compatible" else "max_completion_tokens"
+    name = dialect(kind).max_tokens_field
     body = upstream.requests[0].json()
     assert {key: value for key, value in body.items() if key.startswith("max")} == {name: 50}
 
 
-@pytest.mark.parametrize("kind", ["groq", "ollama"])
+@pytest.mark.parametrize("kind", REASONING)
 @both
 def test_reasoning_comes_back_and_returns(upstream: Upstream, kind: str, streaming: bool) -> None:
     base = {"id": "1", "model": "m"}
-    text = {"reasoning": "Pienso", "content": "Sol"}
+    field = dialect(kind).reasoning_field
+    assert field is not None
+    text = {field: "Pienso", "content": "Sol"}
     if streaming:
         choice = {"index": 0, "delta": text, "finish_reason": "stop"}
         upstream.reply(Reply(headers=SSE, chunks=[event({**base, "choices": [choice]})]))
@@ -384,7 +448,7 @@ def test_reasoning_comes_back_and_returns(upstream: Upstream, kind: str, streami
     response = send(upstream, kind, ask(), streaming=streaming)
     send(upstream, kind, ask(Message("assistant", response.content)))
 
-    assert response.content == (Reasoning("Pienso", {kind: {}}), Text("Sol"))
+    assert response.content == (Reasoning("Pienso", {dialect(kind).origin: {}}), Text("Sol"))
     assert upstream.requests[1].json()["messages"][1] == {"role": "assistant", **text}
 
 
@@ -431,7 +495,8 @@ def test_an_error_is_classified(
     upstream.always(error(*answer))
 
     async def work(outbound: Outbound) -> None:
-        for profile in PROFILES.values():
+        for profile in map(PROFILES.get, COMPATIBLE):
+            assert profile is not None
             for streaming in (False, True):
                 with pytest.raises(UpstreamFailure) as caught:
                     await once(outbound, profile.adapter, target(upstream), streaming)
@@ -440,7 +505,7 @@ def test_an_error_is_classified(
 
     run(upstream, work)
     # Una petición por llamada: aquí no se repite nada.
-    assert len(upstream.requests) == 2 * len(PROFILES)
+    assert len(upstream.requests) == 2 * len(COMPATIBLE)
 
 
 TOLD = "Invalid parameter: 'response_format' is not supported with this model"

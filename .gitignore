@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# La carpeta que compose.yaml monta en /config: lleva credenciales.
+/kronllm/
+# Las del manual: docs/integrar.md#copia.
+/copias/
+/claves/
+
+# El SDK de JavaScript de las pruebas: se instala con «npm ci» desde su package-lock.json.
+/tests/javascript/node_modules/
+/tests/java/target/

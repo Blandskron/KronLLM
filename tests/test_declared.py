@@ -20,8 +20,9 @@ from upstream import Reply, Upstream, error
 from access.keys import create_key, revoke_key
 from catalog.declared import Change, apply, read
 from catalog.models import Alias, Credential, Provider
-from catalog.services import open_credential, save_alias, save_provider
+from catalog.services import open_credential, published, save_alias, save_provider
 from config import cli
+from core.secret import Secret
 from core.settings import load
 from installation import doctor
 from tenancy.models import Organization
@@ -147,7 +148,8 @@ def test_an_alias_can_use_a_provider_registered_before(folder: Path, mine: Organ
 
     apply(mine, read(file))
 
-    assert Alias.objects.in_organization(mine).get(name="x").provider.name == "casa"
+    (destination,) = published(Alias.objects.in_organization(mine).get(name="x"))
+    assert destination.provider.name == "casa"
 
 
 def test_without_credential_file_the_stored_one_is_kept(
@@ -172,6 +174,63 @@ def test_it_repairs_a_credential_that_does_not_open(folder: Path, empty: Organiz
     assert open_credential(provider) is not None
 
 
+def test_an_alias_says_what_its_model_admits(
+    order: Order, folder: Path, empty: Organization
+) -> None:
+    """T2-09: lo declarado se guarda, y cambiarlo es un cambio."""
+    file = folder / "kronllm.toml"
+    file.write_text(GOOD + "tools = false\ncontext_window = 128000\n", encoding="utf-8")
+
+    order("apply")
+    alias = Alias.objects.in_organization(empty).get(name="gpt-4.1")
+    assert published(alias)[0].capabilities == {"tools": False, "context_window": 128000}
+    assert "alias gpt-4.1: sin cambios" in order("apply")[1]
+
+    file.write_text(GOOD + "tools = true\n", encoding="utf-8")
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+    file.write_text(GOOD, encoding="utf-8")
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+    assert published(Alias.objects.in_organization(empty).get(name="gpt-4.1"))[0].capabilities == {}
+
+
+def test_an_alias_with_several_destinations_and_its_revisions(
+    order: Order, folder: Path, empty: Organization
+) -> None:
+    """T3-01: en el archivo, y volver atrás desde la terminal."""
+    several = GOOD.replace(
+        'provider = "openai"\nmodel = "modelo-1"\n',
+        "destinations = [\n"
+        '  { provider = "propio", model = "m", tools = false },\n'
+        '  { provider = "openai", model = "modelo-1", priority = 2, weight = 3 },\n'
+        "]\n",
+    )
+    file = folder / "kronllm.toml"
+    order("apply")
+    file.write_text(several, encoding="utf-8")
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+    assert "alias gpt-4.1: sin cambios" in order("apply")[1]
+
+    code, output, _ = order("alias", "revisions", "gpt-4.1")
+    assert (code, output.splitlines()) == (
+        0,
+        [
+            "2 (en uso)",
+            "  propio/m priority=1 weight=1",
+            "  openai/modelo-1 priority=2 weight=3",
+            "1",
+            "  openai/modelo-1 priority=1 weight=1",
+        ],
+    )
+    code, output, _ = order("alias", "use", "gpt-4.1", "1")
+    assert (code, "usa la revisión 1" in output) == (0, True)
+    (only,) = published(Alias.objects.in_organization(empty).get(name="gpt-4.1"))
+    assert only.model == "modelo-1"
+    code, _, notice = order("alias", "use", "gpt-4.1", "7")
+    assert (code, "Tiene: 1, 2" in notice) == (1, True)
+    # El archivo manda: aplicarlo publica lo que dice.
+    assert "alias gpt-4.1: cambiado" in order("apply")[1]
+
+
 def test_a_mistake_leaves_everything_as_it_was(
     order: Order, folder: Path, empty: Organization
 ) -> None:
@@ -181,7 +240,7 @@ def test_a_mistake_leaves_everything_as_it_was(
     code, output, notice = order("apply")
 
     assert (code, output) == (1, "")
-    assert notice == "kronllm: alias «malo»: no hay ningún proveedor con ese nombre\n"
+    assert notice == "kronllm: [catalog] alias «malo»: no hay ningún proveedor con ese nombre\n"
     assert rows(empty) == [[], [], []]
 
 
@@ -193,7 +252,10 @@ PROVIDER = '[providers.x]\nkind = "openai-compatible"\nbase_url = "https://a.tes
     [
         ("", "[providers.nombre]"),
         ("[otra.x]\na = 1", "[providers.nombre]"),
-        (f'{PROVIDER}api_key = "{VALUE}"', "proveedor «x»: solo admite base_url, credential_file"),
+        (
+            f'{PROVIDER}api_key = "{VALUE}"',
+            "proveedor «x»: solo admite base_url, boundary, credential_file",
+        ),
         (f'{PROVIDER}"{VALUE}" = 1', "La credencial no se escribe aquí"),
         (f'{PROVIDER}credential_file = "{VALUE}"', "proveedor «x»: no se puede leer"),
         (f"[providers.x]\nkind = {VALUE}", "línea 2, columna 8"),
@@ -212,6 +274,14 @@ PROVIDER = '[providers.x]\nkind = "openai-compatible"\nbase_url = "https://a.tes
         (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "{VALUE} "', "sin espacios"),
         (PROVIDER.replace("https", "http"), "KRONLLM_PRIVATE_PROVIDERS"),
         (PROVIDER.replace("a.test", f"u:{VALUE}@a.test"), "ni contraseña"),
+        (
+            f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\ntools = "no"',
+            "alias «x»: tools es",
+        ),
+        (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\ncontext_window = 0', "mayor que"),
+        (f'{PROVIDER}[aliases.x]\ndestinations = "x"', "es una lista de destinos"),
+        (f'{PROVIDER}[aliases.x]\nprovider = "x"\nmodel = "m"\nallow_external = 1', "true o false"),
+        (f'{PROVIDER}[aliases.x]\ndestinations = [{{ provider = "x" }}]', "provider y model son"),
     ],
 )
 def test_a_wrong_file_is_explained_without_repeating_it(
@@ -321,6 +391,36 @@ def test_a_warning_does_not_fail(order: Order, mine: Organization, upstream: Ups
     assert (code, found["alias", "local"]) == (0, "model_not_listed")
 
 
+def test_what_cannot_be_listed_is_not_checked(
+    order: Order, mine: Organization, upstream: Upstream
+) -> None:
+    create_key(mine, "app")
+    url, secret = f"{upstream.url}/openai/v1", Secret(CREDENTIAL)
+    save_provider(mine, "azul", "azure-openai", base_url=url, credential=secret)
+    save_alias(mine, "despliegue", provider="azul", model="mi-despliegue")
+    upstream.always(listing("gpt-4.1"))
+
+    code, found = diagnosis(order)
+
+    assert (code, found["alias", "despliegue"]) == (0, "not_checked")
+
+
+def test_each_destination_is_checked(order: Order, mine: Organization, upstream: Upstream) -> None:
+    """T3-01: basta un destino que su proveedor no lista para avisar."""
+    create_key(mine, "app")
+    destinations = [
+        {"provider": "nube", "model": "uno"},
+        {"provider": "casa", "model": "dos", "priority": 2},
+    ]
+    save_alias(mine, "doble", destinations=destinations)
+    upstream.always(listing("uno", "dos"))
+    assert diagnosis(order)[1]["alias", "doble"] == "ok"
+
+    upstream.always(listing("uno"))
+    _, output, _ = order("doctor")
+    assert "aviso  alias doble: «casa» no incluye ese modelo" in output
+
+
 def test_a_credential_that_does_not_open(
     order: Order, mine: Organization, upstream: Upstream
 ) -> None:
@@ -396,3 +496,23 @@ def test_a_wrong_configuration_is_told_the_same_way(tmp_path: Path) -> None:
         (tmp_path / "master.key").chmod(0o600)
     assert run(KRONLLM_DATA_DIR=str(tmp_path)) == ("master_key", "invalid")
     assert run(KRONLLM_DATA_DIR=str(tmp_path / "nada")) == ("database", "unreachable")
+
+
+def test_the_boundary_is_declared_and_external_unless_said(
+    order: Order, folder: Path, empty: Organization
+) -> None:
+    """T2-01: «local» lo declara quien administra; sin decirlo, sale (ADR-10)."""
+    (folder / "kronllm.toml").write_text(
+        GOOD.replace('base_url = "https://', 'boundary = "local"\nbase_url = "https://'),
+        encoding="utf-8",
+    )
+
+    assert order("apply")[0] == 0
+
+    found = dict(Provider.objects.in_organization(empty).values_list("name", "boundary"))
+    assert found == {"openai": "external", "propio": "local"}
+    (folder / "kronllm.toml").write_text(
+        GOOD.replace('"openai"\ncred', '"openai"\nboundary = "fuera"\ncred'), encoding="utf-8"
+    )
+    code, _, notice = order("apply")
+    assert (code, "«local» o «external»" in notice) == (1, True)

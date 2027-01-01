@@ -8,7 +8,7 @@ from django.conf import settings
 
 from catalog.services import MODEL, find_provider, open_credential
 from core.net import Blocked, NetworkError, NotConnected, Outbound, Request, Timeouts, Unsafe
-from providers.profiles import list_models, read_models
+from providers.profiles import PROFILES, list_models, read_models
 from tenancy.models import Organization
 
 TIMEOUTS = Timeouts(connect=5, idle=15)
@@ -38,7 +38,8 @@ def check_connection(organization: Organization, name: str) -> Connection:
     """Pide la lista de modelos. Solo se llama porque alguien lo pide, nunca al arrancar."""
     provider = find_provider(organization, name)
     credential = open_credential(provider)
-    return asyncio.run(_ask(list_models(provider.base_url, credential)))
+    request = list_models(PROFILES[provider.kind], provider.base_url, credential)
+    return asyncio.run(_ask(request))
 
 
 async def _ask(request: Request) -> Connection:

@@ -1,0 +1,37 @@
+{% extends "console/base.html" %}
+{% block title %}Alias{% endblock %}
+{% block content %}
+<h1>Alias</h1>
+{% if saved %}<p class="k-alert" data-status="success" role="status">Guardado «{{ saved }}».</p>{% endif %}
+{% if error %}<p class="k-alert" data-status="error" role="alert">{{ error }}</p>{% endif %}
+<div class="k-scroll" tabindex="0" role="region" aria-label="Alias">
+  <table class="k-table">
+    <caption>Alias</caption>
+    <thead><tr><th scope="col">Nombre</th><th scope="col">Destinos</th></tr></thead>
+    <tbody>
+    {% for alias, destinations in rows %}
+      <tr><td>{{ alias.name }}</td><td>{% for destination in destinations %}{{ destination.provider.name }}/{{ destination.model }}{% if not forloop.last %}, {% endif %}{% endfor %}</td></tr>
+    {% empty %}
+      <tr><td colspan="2">Todavía no hay ninguno.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if may_aliases %}
+<form method="post" class="k-card k-stack">
+  {% csrf_token %}
+  <h2>Añadir o cambiar</h2>
+  <p class="k-muted">Con el nombre de uno que ya existe, publicas otra revisión. Varios destinos, en <code>kronllm.toml</code>.</p>
+  <label class="k-field">Nombre
+    <input class="k-input" name="name" value="{{ form.name|default:'' }}" required>
+  </label>
+  <label class="k-field">Proveedor
+    <select class="k-input" name="provider">{% for name in providers %}<option{% if form.provider == name %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  </label>
+  <label class="k-field">Modelo
+    <input class="k-input" name="model" value="{{ form.model|default:'' }}" required>
+  </label>
+  <div class="k-row"><button class="k-button">Guardar</button></div>
+</form>
+{% endif %}
+{% endblock %}

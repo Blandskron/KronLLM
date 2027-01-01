@@ -61,13 +61,17 @@ class Dialect:
     origin: str = "openai"
     reasoning_field: str | None = None
     max_tokens_field: str = "max_completion_tokens"
+    seed_field: str = "seed"
+    dimensions_field: str = "dimensions"
     # Lo que acepta sin hacerle caso: ``tool_choice``, ``parallel_tool_calls``, ``strict``,
-    # ``image_url``, ``detail``, ``dimensions`` o ``response_format.description``. Se declara antes
-    # de enviar.
+    # ``image_url``, ``detail``, ``dimensions``, ``json_schema`` o ``response_format.description``.
+    # Se declara antes de enviar.
     ignores: frozenset[str] = frozenset()
     # Si un esquema para la respuesta puede ir con streaming o con herramientas.
     schema_combines: bool = True
     base64_vectors: bool = True
+    # Si hay que pedirle el consumo de un stream; con ``False``, lo da sin pedirlo.
+    asks_stream_usage: bool = True
 
 
 OPENAI = Dialect()
@@ -99,15 +103,17 @@ def build_request(call: Call, model: str, dialect: Dialect = OPENAI) -> Lossy[Ob
         "temperature": call.temperature,
         "top_p": call.top_p,
         "stop": list(call.stop) or None,
-        "seed": call.seed,
+        dialect.seed_field: call.seed,
         "reasoning_effort": call.effort,
     }
     body |= {name: value for name, value in options.items() if value is not None}
     if call.show_reasoning and dialect.reasoning_field is None:
         losses.add("razonamiento visible", Effect.STYLE)
     if call.stream:
-        # Sin esto, un stream no dice cuánto se consumió.
-        body |= {"stream": True, "stream_options": {"include_usage": True}}
+        body["stream"] = True
+        if dialect.asks_stream_usage:
+            # Sin esto, un stream no dice cuánto se consumió.
+            body["stream_options"] = {"include_usage": True}
     return Lossy(body, tuple(losses))
 
 
@@ -146,6 +152,10 @@ def _tool(tool: Tool) -> Object:
 
 def _format(wanted: JsonFormat, call: Call, dialect: Dialect, losses: Losses) -> Object:
     if wanted.schema is None:
+        return {"type": "json_object"}
+    if "json_schema" in dialect.ignores:
+        # JSON sí, pero sin la forma pedida.
+        losses.add("json_schema", Effect.CONTRACT)
         return {"type": "json_object"}
     if call.stream and not dialect.schema_combines:
         losses.add("json_schema con streaming", Effect.CONTRACT)

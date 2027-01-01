@@ -17,7 +17,25 @@ MASTER_KEY_FILE = "KRONLLM_MASTER_KEY_FILE"
 DATABASE_URL = "KRONLLM_DATABASE_URL"
 PUBLIC_URL = "KRONLLM_PUBLIC_URL"
 PRIVATE_PROVIDERS = "KRONLLM_PRIVATE_PROVIDERS"
-KNOWN = {DATA_DIR, MASTER_KEY_FILE, DATABASE_URL, PUBLIC_URL, PRIVATE_PROVIDERS}
+KEEP_REQUESTS = "KRONLLM_KEEP_REQUESTS_DAYS"
+METRICS_TOKEN_FILE = "KRONLLM_METRICS_TOKEN_FILE"  # noqa: S105 (el nombre, no el token)
+MIN_TOKEN, MAX_TOKEN = 32, 256
+OTLP_ENDPOINT = "KRONLLM_OTLP_ENDPOINT"
+VALKEY_URL = "KRONLLM_VALKEY_URL"
+# T5-04: lo que dura el registro de cada petición, si no se dice otra cosa.
+KEEP_DAYS = 90
+MAX_KEEP_DAYS = 3650
+KNOWN = {
+    DATA_DIR,
+    MASTER_KEY_FILE,
+    DATABASE_URL,
+    PUBLIC_URL,
+    PRIVATE_PROVIDERS,
+    KEEP_REQUESTS,
+    METRICS_TOKEN_FILE,
+    OTLP_ENDPOINT,
+    VALKEY_URL,
+}
 HOST = re.compile(r"[0-9a-z_-][0-9a-z._-]*|[0-9a-f:.]*:[0-9a-f:.]*")
 POSTGRES_OPTIONS = {"sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"}
 
@@ -48,6 +66,15 @@ class Settings:
     public_url: str | None
     # ``servidor:puerto`` de la red propia a los que se puede llamar, también sin TLS (A-04).
     private_providers: frozenset[str]
+    # T5-04: días que se guarda el registro de cada petición.
+    keep_requests_days: int = KEEP_DAYS
+    # T5-03: el archivo con el token que pide ``/metrics``. Sin él, no hay métricas.
+    metrics_token_file: Path | None = None
+    # T5-03: la dirección base del colector de trazas, sin ``/v1/traces``. Sin ella, no hay trazas.
+    otlp_endpoint: str | None = None
+    # T5-02: con varias réplicas de ``gateway``, dónde comparten ritmo y cortes. Puede llevar
+    # contraseña, así que es un secreto.
+    valkey_url: Secret[str] | None = None
 
 
 def _path(name: str, value: str) -> Path:
@@ -114,6 +141,14 @@ def _private_providers(value: str) -> frozenset[str]:
     return frozenset(found)
 
 
+def _days(value: str | None) -> int:
+    if value is None:
+        return KEEP_DAYS
+    if not value.isdecimal() or not 1 <= int(value) <= MAX_KEEP_DAYS:
+        raise ConfigurationError(f"{KEEP_REQUESTS}: un número de días, de 1 a {MAX_KEEP_DAYS}")
+    return int(value)
+
+
 def load(environment: Mapping[str, str]) -> Settings:
     unknown = sorted(name for name in environment if name.startswith(PREFIX) and name not in KNOWN)
     if unknown:
@@ -131,4 +166,70 @@ def load(environment: Mapping[str, str]) -> Settings:
         postgresql=_postgresql(environment.get(DATABASE_URL)),
         public_url=_public_url(environment.get(PUBLIC_URL)),
         private_providers=_private_providers(environment.get(PRIVATE_PROVIDERS, "")),
+        keep_requests_days=_days(environment.get(KEEP_REQUESTS)),
+        metrics_token_file=_optional_path(METRICS_TOKEN_FILE, environment.get(METRICS_TOKEN_FILE)),
+        otlp_endpoint=_otlp_endpoint(environment.get(OTLP_ENDPOINT)),
+        valkey_url=_valkey_url(environment.get(VALKEY_URL)),
     )
+
+
+def _valkey_url(value: str | None) -> Secret[str] | None:
+    if value is None:
+        return None
+    # El mensaje no repite el valor: puede llevar la contraseña.
+    wrong = ConfigurationError(
+        f"{VALKEY_URL}: debe tener la forma redis://servidor:6379/0 o rediss://, con la"
+        " contraseña si hace falta"
+    )
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 (un puerto inválido lanza ValueError)
+    except ValueError:
+        raise wrong from None
+    if parts.scheme not in {"redis", "rediss"} or not parts.hostname:
+        raise wrong
+    if parts.path not in {"", "/"} and not parts.path[1:].isdecimal():
+        raise wrong
+    return Secret(value)
+
+
+def _otlp_endpoint(value: str | None) -> str | None:
+    if value is None:
+        return None
+    wrong = ConfigurationError(
+        f"{OTLP_ENDPOINT}: debe tener la forma http://servidor:4318, sin usuario ni parámetros"
+    )
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 (un puerto inválido lanza ValueError)
+    except ValueError:
+        raise wrong from None
+    if parts.scheme not in {"http", "https"} or not parts.hostname or "@" in parts.netloc:
+        raise wrong
+    if parts.query or parts.fragment:
+        raise wrong
+    return value.rstrip("/")
+
+
+def _optional_path(name: str, value: str | None) -> Path | None:
+    return None if value is None else _path(name, value)
+
+
+def read_metrics_token(path: Path) -> Secret[str]:
+    """El token de ``/metrics``: una línea, de 32 a 256 caracteres visibles."""
+    wrong = ConfigurationError(
+        f"{METRICS_TOKEN_FILE}: el archivo debe tener un token de {MIN_TOKEN} a {MAX_TOKEN}"
+        " caracteres, sin espacios"
+    )
+    try:
+        with path.open("rb") as file:
+            data = file.read(MAX_TOKEN + 2)
+    except OSError as error:
+        raise ConfigurationError(f"{METRICS_TOKEN_FILE}: no se puede leer el archivo") from error
+    try:
+        token = data.decode("ascii").removesuffix("\n").removesuffix("\r")
+    except UnicodeDecodeError:
+        raise wrong from None
+    if not MIN_TOKEN <= len(token) <= MAX_TOKEN or not all("!" <= c <= "~" for c in token):
+        raise wrong
+    return Secret(token)

@@ -1,0 +1,44 @@
+# KronLLM en un contenedor y un volumen. Desde esta carpeta:
+#
+#   docker compose up -d --wait
+#
+# Qué hace cada parte, en docs/integrar.md. La imagen se construye aquí: la publicada todavía no
+# trae el servidor.
+services:
+  kronllm:
+    build: .
+    image: kronllm:local
+    # Prepara la base y la clave maestra la primera vez, y en cada versión nueva la pone al día.
+    command: [serve, --host, 0.0.0.0, --migrate]
+    # «kronllm apply», sin --file, lee /config/kronllm.toml.
+    working_dir: /config
+    environment:
+      # Ollama en este mismo equipo. Vacía, solo se sale a Internet.
+      KRONLLM_PRIVATE_PROVIDERS: ${KRONLLM_PRIVATE_PROVIDERS-host.docker.internal:11434}
+    extra_hosts:
+      # En Windows y macOS ya existe; en Linux hay que pedirlo.
+      - host.docker.internal:host-gateway
+    ports:
+      # Solo este equipo: sin TLS, la clave viaja a la vista.
+      - 127.0.0.1:8070:8070
+    volumes:
+      - datos:/data
+      # kronllm.toml y los archivos de las credenciales. Solo se leen.
+      - ./kronllm:/config:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    # Al parar, termina lo que está respondiendo y guarda el consumo pendiente.
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, kronllm, health]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+volumes:
+  datos:

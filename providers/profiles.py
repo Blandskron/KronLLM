@@ -1,19 +1,22 @@
-"""Qué distingue a cada proveedor compatible con OpenAI. Añadir uno no toca nada más.
+"""Qué distingue a cada proveedor: una entrada de datos por proveedor. Añadir uno no toca nada más.
 
-Consultado el 2026-12-26. Todos listan sus modelos en ``GET …/models`` y se autentican con
-``Authorization: Bearer``:
+Todos listan sus modelos en ``GET …/models`` y se autentican con ``Authorization: Bearer``.
+Anthropic, con su propio adaptador, en ``providers.anthropic``. Consultados el 2026-12-26:
 
 - OpenAI: el esquema de https://github.com/openai/openai-openapi
 - Groq: https://console.groq.com/docs/api-reference y https://github.com/groq/groq-python
 - Ollama: https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx
+
+Y el 2026-12-29, junto a cada uno: Azure OpenAI, Mistral, DeepSeek, Hugging Face, vLLM y LM Studio.
 """
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from core.net import Request
 from core.secret import Secret
 from protocol.reading import Malformed, as_list, as_object, as_text, loads
+from providers import anthropic
 from providers.adapter import Adapter
 from providers.chat_completions import Dialect
 from providers.compatible import Compatible, headers
@@ -27,6 +30,13 @@ class Profile:
     needs_credential: bool = False
     # La etiqueta que añade a un modelo que se pide sin ella.
     default_tag: str | None = None
+    # Para listar sus modelos: lo que pide además de la credencial, y de cuántos en cuántos.
+    models_headers: Mapping[str, str] = field(default_factory=dict)
+    models_query: str = ""
+    # ``False`` si lo que se pide no sale en esa lista, y no se puede comprobar.
+    lists_what_is_asked: bool = True
+    # Lo que va tras él en el nombre del modelo elige quién lo ejecuta, y la lista no lo lleva.
+    routing_separator: str | None = None
 
 
 # Su SDK no conoce ``dimensions``: https://github.com/groq/groq-python (2026-12-27). Un esquema no
@@ -54,6 +64,42 @@ OLLAMA = Dialect(
 # seguro que lo entiendan.
 OTHER = Dialect("compatible", max_tokens_field="max_tokens", base64_vectors=False)
 
+# Azure OpenAI, API v1 (2026-12-29):
+# https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle y su esquema
+# OpenAI.v1 de https://github.com/Azure/azure-rest-api-specs, que acepta la clave en
+# ``authorization``. Se pide por despliegue, y ``/models`` lista modelos, no despliegues.
+AZURE = Dialect("azure")
+# https://docs.mistral.ai/api/endpoint/chat y …/embeddings (2026-12-29). La semilla y el tamaño
+# tienen otro nombre; ``stream_options`` no lo documenta, pero cada fragmento puede traer ``usage``.
+# El razonamiento llega dentro del contenido, no en un campo aparte.
+MISTRAL = Dialect(
+    "mistral",
+    max_tokens_field="max_tokens",
+    seed_field="random_seed",
+    dimensions_field="output_dimension",
+    asks_stream_usage=False,
+)
+# https://api-docs.deepseek.com/api/create-chat-completion y …/guides/thinking_mode (2026-12-29).
+# Con herramientas hay que devolverle ``reasoning_content``, y eso hace ``origin``. Del formato,
+# solo ``json_object``. No tiene embeddings.
+DEEPSEEK = Dialect(
+    "deepseek",
+    reasoning_field="reasoning_content",
+    max_tokens_field="max_tokens",
+    ignores=frozenset({"json_schema"}),
+    base64_vectors=False,
+)
+# https://huggingface.co/docs/inference-providers/tasks/chat-completion y …/hub-api (2026-12-29).
+# Sus embeddings no van por ``/v1``.
+HUGGING_FACE = Dialect("huggingface", max_tokens_field="max_tokens", base64_vectors=False)
+# https://github.com/vllm-project/vllm: docs/features/reasoning_outputs.md, que dice ``reasoning``,
+# y su ``ChatCompletionRequest``, que acepta ``max_completion_tokens`` (2026-12-29). La clave es
+# opcional (``--api-key``) y va como Bearer.
+VLLM = Dialect("vllm", reasoning_field="reasoning")
+# https://lmstudio.ai/docs/developer/openai-compat (2026-12-29). La clave es opcional y va como
+# Bearer: https://lmstudio.ai/docs/developer/core/authentication.
+LM_STUDIO = Dialect("lmstudio", max_tokens_field="max_tokens", base64_vectors=False)
+
 PROFILES: Mapping[str, Profile] = {
     "openai": Profile(Compatible(), "https://api.openai.com/v1", needs_credential=True),
     "groq": Profile(Compatible(GROQ), "https://api.groq.com/openai/v1", needs_credential=True),
@@ -61,12 +107,31 @@ PROFILES: Mapping[str, Profile] = {
     # https://github.com/ollama/ollama/blob/main/docs/api.md#model-names (2026-12-27).
     "ollama": Profile(Compatible(OLLAMA), default_tag="latest"),
     "openai-compatible": Profile(Compatible(OTHER)),
+    "azure-openai": Profile(Compatible(AZURE), needs_credential=True, lists_what_is_asked=False),
+    "mistral": Profile(Compatible(MISTRAL), "https://api.mistral.ai/v1", needs_credential=True),
+    "deepseek": Profile(Compatible(DEEPSEEK), "https://api.deepseek.com", needs_credential=True),
+    "huggingface": Profile(
+        Compatible(HUGGING_FACE),
+        "https://router.huggingface.co/v1",
+        needs_credential=True,
+        routing_separator=":",
+    ),
+    "vllm": Profile(Compatible(VLLM)),
+    "lmstudio": Profile(Compatible(LM_STUDIO)),
+    "anthropic": Profile(
+        anthropic.Messages(),
+        "https://api.anthropic.com/v1",
+        needs_credential=True,
+        models_headers=anthropic.HEADERS,
+        models_query="?limit=1000",
+    ),
 }
 
 
-def list_models(base_url: str, credential: Secret[str] | None) -> Request:
+def list_models(profile: Profile, base_url: str, credential: Secret[str] | None) -> Request:
     """No genera nada, así que no se cobra."""
-    return Request("GET", f"{base_url}/models", headers(credential))
+    sent = {**headers(credential), **profile.models_headers}
+    return Request("GET", f"{base_url}/models{profile.models_query}", sent)
 
 
 def read_models(body: bytes) -> frozenset[str] | None:
@@ -85,4 +150,6 @@ def is_listed(kind: str, model: str, models: Collection[str]) -> bool:
     """Si el modelo está en la lista de su proveedor, que puede nombrarlo con etiqueta."""
     profile = PROFILES.get(kind)
     tag = profile.default_tag if profile else None
+    if profile and profile.routing_separator:
+        model = model.split(profile.routing_separator, 1)[0]
     return model in models or (tag is not None and f"{model}:{tag}" in models)

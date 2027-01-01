@@ -27,8 +27,9 @@ from upstream import (
 )
 
 from access.keys import Caller, create_key
-from catalog.services import save_alias
+from catalog.services import save_alias, save_provider
 from config import cli
+from core.secret import Secret
 from gateway import chat_completions
 from protocol.model import Usage
 from tenancy.models import Organization
@@ -73,7 +74,7 @@ def test_each_request_leaves_its_tokens_time_and_result(
         slow(chat(ANSWER), delay=0.2),
         slow(chat_stream("uno", "dos"), pause=0.1),
         embeddings([0.5]),
-        error(429),
+        error(429, Retry_After="999"),
     )
     client = serve()
     embed = {"model": "local", "input": PROMPT}
@@ -337,8 +338,8 @@ def test_the_order(order: Order, some: Organization) -> None:
     titles, *lines = output.splitlines()
     assert titles.split()[:3] == ["alias", "peticiones", "fallidas"]
     assert [line.split() for line in lines] == [
-        ["asistente", "2", "1", "10", "4", "1", "150"],
-        ["local", "1", "0", "1", "1", "0", "5"],
+        ["asistente", "2", "1", "10", "4", "1", "150", "0", "-"],
+        ["local", "1", "0", "1", "1", "0", "5", "0", "-"],
     ]
     assert len({len(line) for line in (titles, *lines)}) == 1
 
@@ -362,3 +363,35 @@ def test_the_order_without_requests(order: Order, mine: Organization) -> None:
     assert json.loads(order("--json")[1])["totals"] == []
     assert order("--each")[:2] == (0, "")
     assert order("--days", "0")[0] == 1
+
+
+def test_anthropic_cache_is_counted_from_the_server(
+    serve: Serve, mine: Organization, upstream: Upstream
+) -> None:
+    """T2-06: Anthropic da la caché aparte de «input_tokens»; aquí se suma y se guarda."""
+    save_provider(
+        mine, "claude", "anthropic", base_url=f"{upstream.url}/v1", credential=Secret(CREDENTIAL)
+    )
+    save_alias(mine, "claude", provider="claude", model="claude-real")
+    usage = {
+        "input_tokens": 5,
+        "cache_read_input_tokens": 3,
+        "cache_creation_input_tokens": 2,
+        "output_tokens": 4,
+    }
+    content = [{"type": "text", "text": "Hola"}]
+    body: dict[str, Any] = {"id": "msg_1", "type": "message", "role": "assistant"}
+    body["model"] = "claude-real"
+    body |= {"content": content, "stop_reason": "end_turn", "usage": usage}
+    upstream.reply(Reply(body=json.dumps(body).encode()))
+
+    answer = serve().ask("claude")
+
+    assert answer.status == 200
+    sent = answer.json()
+    assert sent["choices"][0]["message"]["content"] == "Hola"
+    assert sent["usage"]["prompt_tokens"] == 10
+    assert sent["usage"]["prompt_tokens_details"]["cached_tokens"] == 3
+    [row] = saved(mine, 1)
+    assert tokens(row) == (10, 3, 2, 4, None)
+    assert (row.provider, row.model) == ("claude", "claude-real")

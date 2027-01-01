@@ -2,8 +2,10 @@
 
 import os
 import re
+import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,12 +15,14 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from simultaneous import simultaneous
+from terminal import start
 
 from access.limits import Limit, TooManyAttempts
 from access.models import AttemptCounter, User
 from access.services import NewUser
 from config import cli
 from core.master_key import MasterKeyMissing
+from core.net import probe
 from core.settings import load
 from installation import services
 from installation.models import Installation
@@ -260,7 +264,11 @@ def test_a_password_is_asked_twice_and_never_an_argument(
     monkeypatch.setattr("getpass.getpass", lambda _: next(typed))
     assert "no coinciden" in order(*create)[2]
     assert order(*create)[0] == 0
-    assert order(*create) == (1, "", "kronllm: esta instancia ya tiene propietario\n")
+    assert order(*create) == (
+        1,
+        "",
+        "kronllm: [installation] esta instancia ya tiene propietario\n",
+    )
     with pytest.raises(SystemExit):
         order(*create, "--password", PASSWORD)
 
@@ -312,3 +320,24 @@ def test_from_an_empty_folder_to_an_owner(tmp_path: Path, secret: Path) -> None:
     (data / "master.key").unlink()
     code, _, error = run("migrate")
     assert (code, "recupérala de tu copia" in error) == (1, True)
+
+
+def test_serve_can_prepare_the_base_itself(tmp_path: Path) -> None:
+    """Lo que hace el Compose: arrancar en una carpeta vacía, sin «kronllm migrate» antes."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    server = start(tmp_path, "serve", "--migrate", "--port", str(port))
+    try:
+        deadline = time.monotonic() + 60
+        while probe(port) != 200:
+            assert server.poll() is None, server.communicate()
+            assert time.monotonic() < deadline
+            time.sleep(0.2)
+        assert (tmp_path / "master.key").exists()
+    finally:
+        server.terminate()
+        output, error = server.communicate(timeout=30)
+    # La salida estándar es la del registro: preparar la base no escribe en ella.
+    assert output == ""
+    assert "Traceback" not in error

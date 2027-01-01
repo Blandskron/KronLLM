@@ -1,0 +1,31 @@
+{% extends "console/base.html" %}
+{% block title %}Inicio{% endblock %}
+{% block content %}
+<h1>Inicio</h1>
+<p class="k-muted">Organización {{ organization.slug }}</p>
+<ol class="k-stack">
+  <li class="k-card k-stack">
+    <h2>1. Un proveedor</h2>
+    <p>{% if counts.providers %}Tienes {{ counts.providers }}.{% else %}Todavía ninguno.{% endif %}</p>
+    <a href="/providers/">Ver proveedores</a>
+  </li>
+  <li class="k-card k-stack">
+    <h2>2. Un alias</h2>
+    <p>El nombre que piden las aplicaciones. {% if counts.aliases %}Tienes {{ counts.aliases }}.{% else %}Todavía ninguno.{% endif %}</p>
+    <a href="/aliases/">Ver alias</a>
+  </li>
+  <li class="k-card k-stack">
+    <h2>3. Una clave</h2>
+    <p>{% if counts.keys %}Hay {{ counts.keys }} activas.{% else %}Todavía ninguna.{% endif %}</p>
+    <a href="/keys/">Ver claves</a>
+  </li>
+  <li class="k-card k-stack">
+    <h2>4. La primera respuesta</h2>
+    <p>Con cualquier SDK de OpenAI, cambia la dirección y la clave:</p>
+    <pre><code>curl {{ base_url }}/chat/completions \
+  -H "Authorization: Bearer $LLM_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "TU_ALIAS", "messages": [{"role": "user", "content": "Hola"}]}'</code></pre>
+  </li>
+</ol>
+{% endblock %}

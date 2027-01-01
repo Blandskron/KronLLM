@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from django.db import transaction
 from serving import CREDENTIAL, an_instance  # noqa: F401
+from terminal import kronllm
 
 from access import services as access
 from access.keys import create_key, revoke_key
@@ -16,9 +17,10 @@ from access.services import AccessError, NewUser, create_owner, recover_owner
 from audit.models import AppendOnly, AuditEvent
 from audit.services import Actor, acting, events, record
 from catalog import services as catalog
-from catalog.services import CatalogError, save_alias, save_provider
+from catalog.services import CatalogError, save_alias, save_provider, use_revision
 from config import cli
 from core.master_key import load
+from core.master_key import read as load_key
 from core.secret import Secret
 from installation import services as installation
 from installation.services import (
@@ -59,7 +61,7 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
 
     [created, sealed] = new(save())
     assert (created.action, created.target) == ("provider.create", "propio")
-    assert created.details == {"kind": "openai-compatible", "base_url": URL}
+    assert created.details == {"kind": "openai-compatible", "base_url": URL, "boundary": "external"}
     assert (sealed.action, sealed.target) == ("credential.set", "propio")
     assert {created.organization_id, sealed.organization_id} == {mine.pk}
     # Repetir ``apply`` no cambia nada y tampoco deja rastro.
@@ -67,14 +69,49 @@ def test_the_catalog_says_what_changed_and_only_that(mine: Organization) -> None
     assert told(save(credential=Secret("otra"))) == [("credential.set", "propio", {})]
     moved = told(save(base_url=f"{URL}/otra"))
     assert [action for action, *_ in moved] == ["provider.update", "credential.set"]
+    # T2-01: cambiar la frontera también es un cambio, sin tocar la credencial.
+    [(action, _, details)] = told(save(base_url=f"{URL}/otra", boundary="local"))
+    assert (action, details["boundary"]) == ("provider.update", "local")
 
     def alias(model: str) -> Callable[[], object]:
         return lambda: save_alias(mine, "nuevo", provider="propio", model=model)
 
-    details = {"provider": "propio", "model": "uno"}
+    details = {"provider": "propio", "model": "uno", "revision": 1}
     assert told(alias("uno")) == [("alias.create", "nuevo", details)]
     assert told(alias("uno")) == []
-    assert told(alias("dos")) == [("alias.update", "nuevo", details | {"model": "dos"})]
+    changed = details | {"model": "dos", "revision": 2}
+    assert told(alias("dos")) == [("alias.update", "nuevo", changed)]
+
+    # T2-09: declarar o quitar una capacidad también es un cambio, y se dice cuál.
+    def declare() -> object:
+        return save_alias(
+            mine, "nuevo", provider="propio", model="dos", capabilities={"tools": False}
+        )
+
+    [(_, _, said)] = told(declare)
+    assert said["capabilities"] == ["tools=false"]
+    [(_, _, said)] = told(alias("dos"))
+    assert said["capabilities"] == []
+
+    # T3-01: varios destinos se dicen uno por línea, y volver a una revisión también consta.
+    def several() -> object:
+        return save_alias(
+            mine,
+            "nuevo",
+            destinations=[
+                {"provider": "propio", "model": "uno"},
+                {"provider": "propio", "model": "dos", "priority": 2, "weight": 3},
+            ],
+        )
+
+    [(action, _, said)] = told(several)
+    assert (action, said["revision"]) == ("alias.update", 5)
+    assert said["destinations"] == [
+        "propio/uno priority=1 weight=1",
+        "propio/dos priority=2 weight=3",
+    ]
+    assert told(lambda: use_revision(mine, "nuevo", 1)) == [("alias.use", "nuevo", {"revision": 1})]
+    assert told(lambda: use_revision(mine, "nuevo", 1)) == []
 
 
 def test_keys(mine: Organization) -> None:
@@ -88,6 +125,7 @@ def test_keys(mine: Organization) -> None:
     identifier = keys[0].rpartition("_")[0]
     assert (created.action, created.target) == ("api_key.create", identifier)
     assert (created.details["name"], created.details["aliases"]) == ("app", ["local"])
+    assert created.details["local_only"] == 0
     assert created.details["expires_at"] > created.created_at.isoformat()
     assert keys[0] not in str(vars(created))
 
@@ -234,3 +272,21 @@ def test_the_order_writes_one_line_each(
     assert last["details"]["name"] == "Mi aplicación"
     assert key not in output
     assert CREDENTIAL not in output
+
+
+def test_a_restored_copy_says_so_and_with_which_key(tmp_path: Path) -> None:
+    """En otro proceso: restaurar cambia toda la base, también la de esta suite si fuera aquí."""
+    before, after = tmp_path / "antes", tmp_path / "despues"
+    before.mkdir()
+    after.mkdir()
+    for data, arguments in (
+        (before, ("migrate",)),
+        (before, ("backup", tmp_path / "copia")),
+        (after, ("restore", tmp_path / "copia", "--key", before / "master.key")),
+    ):
+        assert kronllm(data, *arguments)[0] == 0
+
+    *_, last = map(json.loads, kronllm(after, "audit")[1].splitlines())
+
+    key = load_key(before / "master.key").current.id
+    assert (last["actor"], last["action"], last["target"]) == ("terminal", "backup.restore", key)

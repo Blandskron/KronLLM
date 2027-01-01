@@ -42,7 +42,7 @@ jobs:
       - run: uv build
       - run: uv run python tests/check_dist.py dist
 
-  # La misma suite en el motor de producción (ADR-03).
+  # La misma suite en el motor de producción (ADR-03), con Valkey para las réplicas (T5-02).
   postgresql:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -56,21 +56,47 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
+      valkey:
+        image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - *checkout
       - *uv
       - run: uv run pytest
         env:
           KRONLLM_TEST_DATABASE_URL: postgresql://postgres@localhost/postgres
+          KRONLLM_TEST_VALKEY_URL: redis://localhost:6379/0
 
   # Los SDK oficiales juzgan lo que enviamos y leen lo que respondemos. No llama a ningún proveedor.
   contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - *checkout
       - *uv
       - run: uv sync --group contract
+      # El de JavaScript, para el ejemplo del manual: la versión y el hash, en su package-lock.json.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: npm ci --prefix tests/javascript --ignore-scripts --no-audit --no-fund
+      # Los de Java y Go (T2-11). Maven exige el hash de cada archivo (tests/java/checksums), y Go,
+      # los de go.sum.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: mvn -B -q dependency:copy-dependencies -DincludeScope=runtime
+        working-directory: tests/java
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tests/go/go.mod
+          cache-dependency-path: tests/go/go.sum
+      - run: go mod download
+        working-directory: tests/go
       - run: uv run --group contract pytest tests/test_contract.py
 
   # Toda la historia, no solo el último commit: borrar un secreto no lo retira.
@@ -87,7 +113,7 @@ jobs:
           zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           git --redact=100 --no-banner --log-opts=--all /repo
 
-  # Construye y prueba la imagen en cada arquitectura. No la publica.
+  # Construye y prueba la imagen en cada arquitectura, y la guarda para publish.yml. No la publica.
   image:
     strategy:
       fail-fast: false
@@ -100,9 +126,28 @@ jobs:
     steps:
       - *checkout
       - *uv
+      # El almacén de containerd conserva el SBOM adjunto al cargar y guardar la imagen.
+      - name: Almacén de containerd
+        run: |
+          echo '{"features": {"containerd-snapshotter": true}}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
       - name: Construir
         run: |
-          uv run python deploy/build_image.py
+          uv run python deploy/build_image.py --sbom
           echo "KRONLLM_TEST_IMAGE=kronllm:$(uv version --short)" >> "$GITHUB_ENV"
-      - run: uv run pytest tests/test_image.py
+      # La imagen sola; con el Compose, de un volumen vacío a una respuesta y su copia; y cada
+      # orden del paso 1 del manual, tal cual.
+      - run: uv run pytest tests/test_image.py tests/test_compose.py tests/test_manual.py
       - run: uv run python deploy/check_image.py "$KRONLLM_TEST_IMAGE" --sbom sbom.cdx.json
+      # Lo que se probó es lo que publica deploy/publish_image.py, sin construir otra vez.
+      - name: Guardar la imagen probada
+        run: |
+          docker tag "$KRONLLM_TEST_IMAGE" "$KRONLLM_TEST_IMAGE-${{ matrix.arch }}"
+          docker save --output "kronllm-${{ matrix.arch }}.tar" "$KRONLLM_TEST_IMAGE-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: |
+            kronllm-${{ matrix.arch }}.tar
+            sbom.cdx.json
+          retention-days: 30

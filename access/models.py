@@ -32,7 +32,7 @@ class User(AbstractBaseUser):
     email = models.EmailField("correo", unique=True)
     name = models.CharField("nombre", max_length=150, blank=True)
     is_active = models.BooleanField("activa", default=True)
-    # Será el rol ``platform.owner`` cuando existan los demás (T4-01).
+    # Propietario de la instancia: lo tiene todo (T4-01). Solo lo da la instalación.
     is_owner = models.BooleanField("propietario", default=False, editable=False)
     created_at = models.DateTimeField("creada", auto_now_add=True)
 
@@ -65,6 +65,11 @@ class ApiKey(OrganizationOwned):
     hash = models.CharField(max_length=64, editable=False)
     # Nombres de alias. Nulo es todos; una lista vacía, ninguno.
     aliases = models.JSONField("alias permitidos", null=True)
+    # Solo destinos «local» (ADR-10): ningún alias la lleva a un proveedor externo.
+    local_only = models.BooleanField("solo local", default=False)
+    # T3-04: peticiones por minuto y a la vez. Nulo es sin límite.
+    per_minute = models.PositiveIntegerField("por minuto", null=True)
+    at_once = models.PositiveIntegerField("a la vez", null=True)
     created_at = models.DateTimeField("creada", auto_now_add=True)
     expires_at = models.DateTimeField("caduca", null=True)
     revoked_at = models.DateTimeField("revocada", null=True, editable=False)
@@ -84,6 +89,35 @@ class ApiKey(OrganizationOwned):
         return "caducada" if expired else "activa"
 
 
+class Membership(OrganizationOwned):
+    """El rol de una cuenta en una organización (T4-01). Uno por organización."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
+    role = models.CharField(
+        "rol",
+        max_length=16,
+        choices=[("admin", "admin"), ("developer", "developer"), ("viewer", "viewer")],
+    )
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "rol en la organización"
+        verbose_name_plural = "roles en la organización"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["organization", "user"], name="membership_one_per_organization"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(role__in=["admin", "developer", "viewer"]),
+                name="membership_known_role",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.role
+
+
 class AttemptCounter(models.Model):
     """Intentos dentro de un plazo. En la base: reiniciar el proceso no los devuelve."""
 
@@ -98,3 +132,70 @@ class AttemptCounter(models.Model):
 
     def __str__(self) -> str:
         return self.key[:8]
+
+
+class Policy(OrganizationOwned):
+    """Mínimos de la organización o de un proyecto (T4-07). Un proyecto solo los endurece.
+
+    Lo que vale para una clave es la suma de los dos: los modelos que permiten ambos, local si
+    lo pide cualquiera y el tope menor.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Nulo: la de la organización.
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, null=True, related_name="+")
+    # «proveedor/modelo». Nulo es todos.
+    allowed = models.JSONField("modelos permitidos", null=True)
+    local_only = models.BooleanField("solo local", default=False)
+    max_output_tokens = models.PositiveIntegerField("salida máxima", null=True)
+    created_at = models.DateTimeField("creada", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "mínimos"
+        verbose_name_plural = "mínimos"
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=["organization", "project"], name="policy_one_per_project"
+            ),
+            models.UniqueConstraint(
+                fields=["organization"],
+                condition=models.Q(project=None),
+                name="policy_one_per_organization",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return str(self.project_id or self.organization_id)
+
+
+class AdminToken(models.Model):
+    """Con lo que una persona usa la API de administración (T4-08). Solo su huella (ADR-13).
+
+    No es de ninguna organización: puede lo que pueda su cuenta en cada petición, así que quitarle
+    un rol se nota en la siguiente. Siempre caduca.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="admin_tokens")
+    name = models.CharField("para qué", max_length=63)
+    # La parte pública del token.
+    identifier = models.CharField("identificador", max_length=12, unique=True, editable=False)
+    hash = models.CharField(max_length=64, editable=False)
+    created_at = models.DateTimeField("creado", auto_now_add=True)
+    expires_at = models.DateTimeField("caduca")
+    revoked_at = models.DateTimeField("revocado", null=True, editable=False)
+    # Como mucho una escritura por minuto: basta para saber si se sigue usando.
+    used_at = models.DateTimeField("usado", null=True, editable=False)
+
+    class Meta:
+        verbose_name = "token de administración"
+        verbose_name_plural = "tokens de administración"
+
+    def __str__(self) -> str:
+        return f"klat_{self.identifier}"
+
+    @property
+    def state(self) -> str:
+        if self.revoked_at is not None:
+            return "revocado"
+        return "caducado" if self.expires_at <= timezone.now() else "activo"
