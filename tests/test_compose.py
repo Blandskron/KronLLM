@@ -6,10 +6,12 @@ proveedor simulado corre dentro del contenedor: no hace falta red.
 
 import json
 import os
+import platform
 import secrets
 import subprocess
 import time
 from collections.abc import Iterator
+from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
@@ -57,15 +59,25 @@ print(" ".join(model["id"] for model in json.load(urllib.request.urlopen(request
 
 
 class Compose:
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, private_provider: str = f"127.0.0.1:{SIMULATED}") -> None:
         self.name = f"kronllm-prueba-{secrets.token_hex(4)}"
         self.override = folder / "compose.override.yaml"
         config, simulated = folder / "config", Path(__file__).with_name("upstream.py")
         # JSON es YAML: sin escapar rutas a mano.
         service = {
             "image": IMAGE,
-            "environment": {"KRONLLM_PRIVATE_PROVIDERS": f"127.0.0.1:{SIMULATED}"},
-            "volumes": [f"{config}:/config:ro", f"{simulated}:/simulated/upstream.py:ro"],
+            "pull_policy": "never",
+            "environment": {"KRONLLM_PRIVATE_PROVIDERS": private_provider},
+            # Sintaxis larga: no depende de cómo representa cada SO la unidad de disco.
+            "volumes": [
+                {"type": "bind", "source": str(config), "target": "/config", "read_only": True},
+                {
+                    "type": "bind",
+                    "source": str(simulated),
+                    "target": "/simulated/upstream.py",
+                    "read_only": True,
+                },
+            ],
         }
         self.override.write_text(json.dumps({"services": {"kronllm": service}}), encoding="utf-8")
 
@@ -152,3 +164,87 @@ def test_it_stops_on_time_and_keeps_what_it_counted(compose: Compose) -> None:
 
     [spent] = json.loads(compose.kronllm("usage", "--json"))["totals"]
     assert (spent["name"], spent["requests"]) == ("asistente", 1)
+
+
+# Prueba voluntaria de escritorio: nunca descarga un modelo ni usa una clave de proveedor.
+# Se ejecuta en Windows/macOS reales y se conserva la evidencia por separado de la CI simulada.
+OLLAMA_MODEL = os.environ.get("KRONLLM_TEST_OLLAMA_MODEL", "")
+
+
+@pytest.mark.skipif(not OLLAMA_MODEL, reason="sin KRONLLM_TEST_OLLAMA_MODEL local")
+def test_desktop_from_empty_volume_to_local_ollama(tmp_path: Path) -> None:
+    system = platform.system()
+    assert system in {"Windows", "Darwin"}, "Se necesita un escritorio Windows o macOS"
+    # No se inicia ni se configura Ollama; debe estar sirviendo un modelo descargado.
+    ollama = HTTPConnection("127.0.0.1", 11434, timeout=10)
+    try:
+        ollama.request("GET", "/api/tags")
+        response = ollama.getresponse()
+        assert response.status == 200
+        models = json.loads(response.read())["models"]
+    finally:
+        ollama.close()
+    assert any(item["name"] == OLLAMA_MODEL for item in models), "Modelo local no instalado"
+    assert not any(
+        item["name"] == OLLAMA_MODEL and (item.get("remote_model") or item.get("remote_host"))
+        for item in models
+    ), "No se admiten modelos remotos"
+    assert not OLLAMA_MODEL.endswith(("-cloud", ":cloud")), "No se admiten modelos de nube"
+
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "kronllm.toml").write_text(
+        '[providers.casa]\nkind = "ollama"\n'
+        'base_url = "http://host.docker.internal:11434/v1"\nboundary = "local"\n'
+        '[aliases.asistente]\nprovider = "casa"\n'
+        f"model = {json.dumps(OLLAMA_MODEL)}\n",
+        encoding="utf-8",
+    )
+    image_id = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE],
+        encoding="utf-8",
+        timeout=30,
+    ).strip()
+    compose_version = subprocess.check_output(
+        ["docker", "compose", "version", "--short"], encoding="utf-8", timeout=30
+    ).strip()
+    desktop = Compose(tmp_path, "host.docker.internal:11434")
+    try:
+        seconds = desktop.up()
+        assert seconds < READY_WITHIN
+        desktop.kronllm("apply")
+        key = desktop.kronllm("keys", "create", "app")
+        # Llamada desde el host, no desde el contenedor: comprueba también el puerto publicado.
+        connection = HTTPConnection("127.0.0.1", 8070, timeout=180)
+        started = time.monotonic()
+        try:
+            connection.request(
+                "POST",
+                "/v1/chat/completions",
+                json.dumps(
+                    {
+                        "model": "asistente",
+                        "messages": [{"role": "user", "content": "Responde con un saludo breve."}],
+                        "max_tokens": 32,
+                    }
+                ),
+                {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            )
+            answer = connection.getresponse()
+            assert answer.status == 200
+            content = json.loads(answer.read())["choices"][0]["message"]["content"]
+            assert isinstance(content, str)
+            assert content.strip(), "Respuesta vacía"
+        finally:
+            connection.close()
+        elapsed = time.monotonic() - started
+        result = (
+            f"{system} {platform.release()} {platform.machine()}, Compose {compose_version}, "
+            f"imagen {IMAGE} ({image_id}): "
+            f"Compose listo en {seconds:.1f} s; respuesta real en {elapsed:.1f} s "
+            f"(modelo local {OLLAMA_MODEL})."
+        )
+        print(result)
+        summary(result)
+    finally:
+        desktop("down", "--volumes", "--timeout", "30", check=False)
