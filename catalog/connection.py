@@ -8,7 +8,7 @@ from django.conf import settings
 
 from catalog.services import MODEL, find_provider, open_credential
 from core.net import Blocked, NetworkError, NotConnected, Outbound, Request, Timeouts, Unsafe
-from providers.profiles import PROFILES, list_models, read_models
+from providers.profiles import PROFILES, Profile, list_models
 from tenancy.models import Organization
 
 TIMEOUTS = Timeouts(connect=5, idle=15)
@@ -38,16 +38,17 @@ def check_connection(organization: Organization, name: str) -> Connection:
     """Pide la lista de modelos. Solo se llama porque alguien lo pide, nunca al arrancar."""
     provider = find_provider(organization, name)
     credential = open_credential(provider)
-    request = list_models(PROFILES[provider.kind], provider.base_url, credential)
-    return asyncio.run(_ask(request))
+    profile = PROFILES[provider.kind]
+    request = list_models(profile, provider.base_url, credential)
+    return asyncio.run(_ask(request, profile))
 
 
-async def _ask(request: Request) -> Connection:
+async def _ask(request: Request, profile: Profile) -> Connection:
     outbound = Outbound(settings.KRONLLM.private_providers, max_response=MAX_LIST)
     try:
         async with asyncio.timeout(TOTAL), outbound.send(request, TIMEOUTS) as reply:
             body = b"".join([part async for part in reply.body]) if reply.status == 200 else b""
-            return _judge(reply.status, body)
+            return _judge(reply.status, body, profile)
     except TimeoutError:
         return Connection(Outcome.UNAVAILABLE, f"no terminó de responder en {TOTAL} segundos")
     except (Blocked, Unsafe) as error:
@@ -60,13 +61,15 @@ async def _ask(request: Request) -> Connection:
         await outbound.aclose()
 
 
-def _judge(status: int, body: bytes) -> Connection:
+def _judge(status: int, body: bytes, profile: Profile) -> Connection:
     match status:
-        case 200 if (models := read_models(body)) is not None:
+        case 200 if (models := profile.models_reader(body)) is not None:
             known = frozenset(model for model in models if MODEL.fullmatch(model))
             return Connection(Outcome.OK, f"responde y ofrece {len(known)} modelos", known)
         case 200:
-            return Connection(Outcome.ADDRESS, "responde, pero no como una API de OpenAI")
+            return Connection(
+                Outcome.ADDRESS, "responde, pero la lista de modelos no es válida o está incompleta"
+            )
         case 401:
             return Connection(Outcome.CREDENTIAL, "rechaza la credencial, o la pide y no la hay")
         case 403:

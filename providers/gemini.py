@@ -7,6 +7,13 @@ https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true. 
 2026-12-28, https://ai.google.dev/gemini-api/docs/structured-output: ignora partes del esquema.
 """
 
+import re
+from collections.abc import Mapping
+from dataclasses import replace
+
+from core.net import Request
+from core.secret import Secret
+from protocol.embeddings import Embed, Embeddings
 from protocol.events import (
     BlockDelta,
     BlockEnd,
@@ -19,6 +26,7 @@ from protocol.events import (
     UpstreamError,
     collect,
 )
+from protocol.failure import Kind, UpstreamFailure
 from protocol.model import (
     Block,
     Call,
@@ -51,7 +59,11 @@ from protocol.reading import (
     dumps,
     label,
     loads,
+    wire,
 )
+from providers import embeddings
+from providers.adapter import Target
+from providers.compatible import SECONDS
 from providers.ids import PREFIX, invented
 
 ORIGIN = "gemini"
@@ -392,3 +404,169 @@ class StreamDecoder:
 def parse_response(body: Object) -> Response:
     decoder = StreamDecoder()
     return collect([*decoder.feed(body), *decoder.close()])
+
+
+# --- Adaptador HTTP. El núcleo sigue siendo el único que envía.
+# Esquema oficial v1beta, revisión 20261229, consultado el 2027-01-02:
+# https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
+# https://ai.google.dev/api/generate-content, https://ai.google.dev/api/embeddings,
+# https://ai.google.dev/api/models, https://ai.google.dev/gemini-api/docs/troubleshooting.
+
+API_KEY_HEADER = "x-goog-api-key"
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+# Estas familias ignoran silenciosamente temperature/topP en la API actual (2027-01-02).
+IGNORES_SAMPLING = re.compile(r"gemini-(?:3\.[5-8]-flash(?:-|$)|4(?:[.-]|$))")
+KINDS = {
+    401: Kind.CREDENTIAL,
+    403: Kind.CREDENTIAL,
+    402: Kind.QUOTA,
+    404: Kind.NOT_FOUND,
+    429: Kind.RATE_LIMITED,
+    503: Kind.OVERLOADED,
+    408: Kind.UNCERTAIN,
+    499: Kind.UNCERTAIN,
+    504: Kind.UNCERTAIN,
+}
+# No exponemos códigos arbitrarios procedentes de la cuenta.
+CODES = frozenset(
+    {
+        "INVALID_ARGUMENT",
+        "FAILED_PRECONDITION",
+        "UNAUTHENTICATED",
+        "PERMISSION_DENIED",
+        "NOT_FOUND",
+        "RESOURCE_EXHAUSTED",
+        "INTERNAL",
+        "UNAVAILABLE",
+        "DEADLINE_EXCEEDED",
+        "CANCELLED",
+        "ABORTED",
+        "API_KEY_INVALID",
+        "API_KEY_EXPIRED",
+    }
+)
+
+
+def model_id(name: str) -> str | None:
+    value = name.removeprefix("models/")
+    return value if MODEL_ID.fullmatch(value) else None
+
+
+def headers(credential: Secret[str] | None) -> dict[str, str | Secret[str]]:
+    return {API_KEY_HEADER: credential} if credential is not None else {}
+
+
+def read_models(body: bytes) -> frozenset[str] | None:
+    try:
+        answer = as_object(loads(body, "models"), "models")
+        # Una lista incompleta no permite afirmar que un modelo no existe.
+        if "models" not in answer or answer.get("nextPageToken"):
+            return None
+        items = as_list(answer["models"], "models")
+        found: set[str] = set()
+        for item in items:
+            name = as_text(as_object(item, "models").get("name"), "name")
+            if name.startswith("models/") and (identifier := model_id(name)):
+                found.add(identifier)
+        return frozenset(found)
+    except Malformed:
+        return None
+
+
+def _request(target: Target, operation: str, body: Lossy[Object]) -> Lossy[Request]:
+    # Nunca se interpreta el nombre como fragmento, parámetros o ruta elegida por el cliente.
+    identifier = model_id(target.model)
+    losses = Losses()
+    for loss in body.losses:
+        losses.add(loss.what, loss.effect)
+    if identifier is None:
+        losses.add("model", Effect.CONTRACT)
+    sent = {**headers(target.credential), "Content-Type": "application/json"}
+    request = Request(
+        "POST",
+        f"{target.base_url}/models/{identifier or 'invalid'}:{operation}",
+        sent,
+        wire(body.value),
+    )
+    return Lossy(request, tuple(losses))
+
+
+class GenerateContent:
+    def chat(self, call: Call, target: Target) -> Lossy[Request]:
+        method = "streamGenerateContent?alt=sse" if call.stream else "generateContent"
+        identifier = model_id(target.model)
+        losses = Losses()
+        if identifier and IGNORES_SAMPLING.match(identifier):
+            for field in ("temperature", "top_p"):
+                if getattr(call, field) is not None:
+                    losses.add(field, Effect.STYLE)
+            call = replace(call, temperature=None, top_p=None)
+        body = build_request(call)
+        for loss in body.losses:
+            losses.add(loss.what, loss.effect)
+        return _request(target, method, Lossy(body.value, tuple(losses)))
+
+    def read_chat(self, body: Object) -> Response:
+        return parse_response(body)
+
+    def decoder(self) -> StreamDecoder:
+        return StreamDecoder()
+
+    def embeddings(self, embed: Embed, target: Target) -> Lossy[Request]:
+        model = f"models/{model_id(target.model) or 'invalid'}"
+        config: Object = {"autoTruncate": False}
+        if embed.dimensions is not None:
+            config["outputDimensionality"] = embed.dimensions
+        requests: list[Json] = [
+            {"model": model, "content": {"parts": [{"text": text}]}, "embedContentConfig": config}
+            for text in embed.texts
+        ]
+        return _request(target, "batchEmbedContents", Lossy({"requests": requests}))
+
+    def read_embeddings(self, body: Object, embed: Embed) -> Embeddings:
+        # La API no devuelve el nombre del modelo: no lo inventamos. El gateway devuelve el alias.
+        data: list[Json] = [
+            {"embedding": as_object(item, "embeddings").get("values")}
+            for item in as_list(body.get("embeddings"), "embeddings")
+        ]
+        usage = as_object(body.get("usageMetadata") or {}, "usageMetadata")
+        return embeddings.parse_response(
+            {"data": data, "model": "", "usage": {"prompt_tokens": usage.get("promptTokenCount")}},
+            embed,
+        )
+
+    def classify(self, status: int, headers: Mapping[str, str], body: bytes) -> UpstreamFailure:
+        try:
+            error = as_object(as_object(loads(body, "error"), "error").get("error"), "error")
+        except Malformed:
+            error = {}
+        raw = error.get("status")
+        code = raw if isinstance(raw, str) and raw in CODES else None
+        kind = KINDS.get(status, Kind.SERVER if status >= 500 else Kind.REJECTED)
+        if status < 400:
+            kind = Kind.UNCERTAIN
+        # La clave inválida puede llegar como 400; solo el motivo estructurado conocido.
+        details = error.get("details")
+        for item in details if isinstance(details, list) else ():
+            if isinstance(item, dict) and item.get("reason") in (
+                "API_KEY_INVALID",
+                "API_KEY_EXPIRED",
+            ):
+                kind, code = Kind.CREDENTIAL, str(item["reason"])
+        message = error.get("message")
+        if (
+            kind is Kind.REJECTED
+            and isinstance(message, str)
+            and any(
+                field in message
+                for field in ("responseSchema", "responseJsonSchema", "responseMimeType")
+            )
+        ):
+            kind = Kind.FORMAT
+        after = headers.get("retry-after", "")
+        return UpstreamFailure(
+            kind,
+            status=status,
+            code=code,
+            retry_after=float(after) if SECONDS.fullmatch(after) else None,
+        )

@@ -170,7 +170,7 @@ En `/` del mismo puerto: proveedores, alias, claves y consumo, sin terminal ([c�
 
 | Tipo | Dirección | Credencial |
 |---|---|---|
-| `openai`, `groq`, `anthropic` | La conocida, salvo que se dé otra | Obligatoria |
+| `openai`, `groq`, `anthropic`, `gemini` | La conocida, salvo que se dé otra | Obligatoria |
 | `ollama`, `openai-compatible` | Hay que darla; suele acabar en `/v1` | Opcional |
 
 - **La credencial entra por un archivo,** en UTF-8 y sin nada más dentro. Se cifra, se puede sustituir y ninguna orden la enseña.
@@ -444,7 +444,7 @@ Al recibir, se declaran como `context` las citas de Gemini y las herramientas qu
 
 Un adaptador traduce en los dos sentidos, clasifica errores y declara qué sabe hacer. No conoce organizaciones, claves de API, presupuestos ni la base de datos.
 
-El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien envía es [el núcleo](../gateway/attempt.py). Así la protección de red, los tiempos y los registros no dependen de cada adaptador. Hay dos: uno para lo compatible con OpenAI y otro para Anthropic, con su API Messages ([código](../providers/anthropic.py), [pruebas](../tests/test_anthropic.py)).
+El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien envía es [el núcleo](../gateway/attempt.py). Así la protección de red, los tiempos y los registros no dependen de cada adaptador. Hay tres: compatible con OpenAI, Anthropic Messages ([código](../providers/anthropic.py), [pruebas](../tests/test_anthropic.py)) y Gemini nativo ([código](../providers/gemini.py), [pruebas](../tests/test_gemini.py)).
 
 - **Un intento es una petición.** Aquí no se repite nada; el fallo dice de qué clase es y con eso se decidirá si se [reintenta](#qué-se-reintenta).
 - **Lo que rompe el contrato se rechaza antes de enviar,** sin gastar.
@@ -453,7 +453,7 @@ El adaptador **prepara y lee** ([contrato](../providers/adapter.py)); quien env�
 - **Salir de un stream corta la conexión** con el proveedor.
 - **Los embeddings** se piden en base64, que ocupa menos, salvo a un compatible desconocido. Se lee cualquiera de las dos formas.
 
-Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos compatibles, y las de Anthropic van aparte; todas usan un **servidor simulado**, y las de Anthropic, sus ejemplos publicados. Con una credencial válida no se ha probado ninguno, ni con un Ollama real (P-04).
+Las [pruebas](../tests/test_sending.py) son las mismas para los cuatro tipos compatibles, y las de Anthropic y Gemini van aparte; todas usan un **servidor simulado** y pruebas del modelo canónico con ejemplos publicados. Con una credencial válida no se ha probado ninguno, ni con un Ollama real (P-04).
 
 **Anthropic** ([hechos](#hechos-de-los-proveedores)):
 
@@ -469,6 +469,15 @@ Tres formas de añadir un proveedor, de menos a más trabajo:
 1. **Por configuración:** uno compatible con OpenAI, sin código.
 2. **Un perfil** en [providers/profiles.py](../providers/profiles.py): dirección y diferencias conocidas, y su prueba.
 3. **Un adaptador:** traducción propia. Uno externo se instala en una **imagen derivada**, nunca desde la consola.
+
+**Gemini** (documentación oficial consultada el 2027-01-02; [referencia de generación](https://ai.google.dev/api/generate-content), [modelos](https://ai.google.dev/api/models), [embeddings](https://ai.google.dev/api/embeddings), [errores](https://ai.google.dev/gemini-api/docs/troubleshooting)):
+
+- Dirección por defecto `https://generativelanguage.googleapis.com/v1beta`, con la credencial protegida en `x-goog-api-key`, nunca en la URL.
+- `generateContent` para respuestas completas y `streamGenerateContent?alt=sse` para streaming. El nombre del modelo, con o sin prefijo `models/`, se valida como un solo segmento; no elige una ruta ni parámetros.
+- La consulta de modelos pide hasta 1000 elementos; una respuesta paginada no se trata como una lista completa ni se cobra una generación.
+- Vectores mediante `batchEmbedContents`: uno por texto, con `embedContentConfig.outputDimensionality` cuando se pide, y sin truncamiento automático. Si no hay consumo informado, sigue desconocido. No se inventa el nombre de modelo en la respuesta nativa.
+- En las familias Gemini 3.5–3.8 Flash y Gemini 4 que documentan ignorar `temperature` y `topP`, se omiten y se declara la pérdida de estilo.
+- Se mantiene la traducción canónica de firmas, herramientas y consumo. No se ejecutan herramientas del proveedor ni se exponen sus mensajes de error. Se probó con HTTP simulado; la aceptación de modelos reales, firmas y parámetros depende de P-04. Las capacidades del catálogo para Gemini quedan en T2-09.
 
 ## Capacidades
 
@@ -856,7 +865,7 @@ Por qué es así. Una decisión sin código todavía se puede cambiar: hazlo aqu
 - **Descartado:** Responses como formato interno: aún es una especificación joven y muchos proveedores solo ofrecen su variante sin estado.
 - **Validado en T0-06, en parte:** [tabla de pérdidas](#modelo-canónico), con ejemplos publicados por los proveedores y los tipos de sus SDK. **Ningún modelo real ha aceptado aún una firma devuelta**: faltan cuentas de prueba (P-04).
 - **Cambiar de proveedor a mitad de un turno con herramientas** funciona, pero el modelo nuevo no ve el razonamiento anterior. Gemini exige una firma y se le envía la que Google documenta para historiales ajenos, y que desaconseja salvo necesidad.
-- **Por decidir en T2-07:** Google llama *legacy* a `generateContent` y recomienda su Interactions API, que guarda las conversaciones salvo `store: false`. Sus pasos parecen caber en estos bloques; es una lectura, no una prueba.
+- **Elección para Gemini:** `generateContent` y `streamGenerateContent` en v1beta. La API Interactions es la recomendada por Google, pero su historial por pasos y estado opcional exigirían otra traducción y pruebas de continuidad. El protocolo sin estado ya está probado contra ejemplos y el SDK, conserva las firmas y no introduce sesiones remotas. Revisar si Google anuncia retirada o el modelo elegido no lo admite. Interactions queda fuera de este adaptador; no se afirma validación con una cuenta real (P-04).
 
 ### ADR-07
 
@@ -1003,7 +1012,7 @@ Leídos en su documentación el 2026-12-23, salvo que se diga otra fecha. Compru
 | Ese razonamiento está ligado a la cuenta y a lo que lo precede | Una conversación conserva su destino; nada reescribe el historial | [razonamiento conservado](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking) |
 | Mientras razona en silencio llegan eventos sin texto; descartarlos provoca tiempos agotados | Se reenvían como actividad | [bloques](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) |
 | Un 429 puede ser momentáneo o un tope de gasto. Un stream puede fallar después de un 200 | Se clasifica el error, no su número | [errores](https://platform.claude.com/docs/en/api/errors) |
-| Gemini 3 y 4 dan 400 si falta la firma de una llamada del turno en curso. Google llama *legacy* a `generateContent` | Firmas en su bloque exacto; protocolo por decidir en T2-07 | [firmas](https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true), [índice](https://aistudio.google.com/llms.txt) |
+| Gemini 3 y 4 dan 400 si falta la firma de una llamada del turno en curso. Google llama *legacy* a `generateContent` | Firmas en su bloque exacto; se usa generateContent (ADR-06) | [firmas](https://ai.google.dev/gemini-api/docs/thought-signatures?generate-content=true), [índice](https://aistudio.google.com/llms.txt) |
 | DeepSeek devuelve el razonamiento en `reasoning_content`; vLLM lo renombró a `reasoning` | El nombre del campo es un dato del perfil | [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode), [vLLM](https://github.com/vllm-project/vllm/blob/main/docs/features/reasoning_outputs.md) |
 | La caché es automática en OpenAI y Gemini; en Anthropic hay que pedirla, y escribirla cuesta más que no usarla | Apagada por defecto donde hay que pedirla. El precio distingue lectura y escritura | [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching), [Gemini](https://ai.google.dev/gemini-api/docs/caching), [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) |
 | Azure OpenAI, con su API v1, va en `{recurso}/openai/v1` sin `api-version`, acepta la clave en `authorization` y se pide por despliegue; `/models` lista modelos, no despliegues (2026-12-29) | Perfil `azure-openai`; `doctor` no compara el alias con esa lista | [versiones](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle), [esquema](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/ai/data-plane/OpenAI.v1/azure-v1-v1-generated.json) |
