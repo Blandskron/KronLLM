@@ -42,7 +42,7 @@ model = "llama3.2"
 
 | Campo | Qué es |
 |---|---|
-| `kind` | Con credencial: `openai`, `groq`, `anthropic`, `mistral`, `deepseek`, `huggingface` y `azure-openai`. Sin ella, en tu red: `ollama`, `vllm`, `lmstudio` y `openai-compatible` |
+| `kind` | Con credencial: `openai`, `groq`, `anthropic`, `gemini`, `mistral`, `deepseek`, `huggingface` y `azure-openai`. Sin ella, en tu red: `ollama`, `vllm`, `lmstudio` y `openai-compatible` |
 | `base_url` | Obligatoria en `azure-openai` (`https://TU-RECURSO.openai.azure.com/openai/v1`) y en los de tu red. Suele acabar en `/v1`. Dentro del contenedor, `localhost` es el propio contenedor: tu equipo es `host.docker.internal` |
 | `credential_file` | Obligatorio en los que van con credencial; en vLLM y LM Studio, solo si les pusiste clave. Un archivo en UTF-8 con la clave y nada más; si la ruta es relativa, cuenta desde `kronllm.toml` |
 | `boundary` | `local` si lo que se le envía no sale de tu red, o `external`, que es lo que vale si no se dice. Lo declaras tú: KronLLM no puede comprobarlo. Ollama también ejecuta modelos en su nube: con `local`, usa solo modelos descargados |
@@ -54,6 +54,7 @@ model = "llama3.2"
 | `[[prices]]` | Opcional: el precio de un modelo, para que `kronllm usage` diga lo que cuesta. Cada uno con `provider`, `model`, `currency`, `input` y `output` por millón de tokens entre comillas, `source` y `since`. [Más](arquitectura.md#costos-y-presupuestos) |
 | `context_window`, `max_output_tokens` | Opcionales en un alias, en tokens. Lo que con seguridad no cabe da 400 `context_length_exceeded` sin llegar al proveedor. KronLLM no recorta ni resume |
 
+- **Gemini nativo:** usa `kind = "gemini"` y `credential_file = "gemini"` (archivo con la clave de Google AI Studio). La dirección por defecto es `https://generativelanguage.googleapis.com/v1beta`; el modelo del alias es el de la lista de Gemini, con o sin `models/`. Para embeddings, elige un modelo de embeddings; admite `dimensions` por el protocolo nativo y el cliente puede pedir vectores en base64. Chat, streaming, herramientas y embeddings están probados con un proveedor simulado; no con una cuenta real. No utiliza Interactions ni ejecuta herramientas.
 - **La clave la guarda el usuario en ese archivo.** No se la pidas en la conversación.
 - Un nombre con punto va entre comillas: `[aliases."gpt-4.1"]`.
 

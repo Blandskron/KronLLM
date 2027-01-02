@@ -1,6 +1,6 @@
 """Qué distingue a cada proveedor: una entrada de datos por proveedor. Añadir uno no toca nada más.
 
-Todos listan sus modelos en ``GET …/models`` y se autentican con ``Authorization: Bearer``.
+La mayoría usa ``GET …/models`` y ``Authorization: Bearer``. Gemini usa su propia cabecera y lista.
 Anthropic, con su propio adaptador, en ``providers.anthropic``. Consultados el 2026-12-26:
 
 - OpenAI: el esquema de https://github.com/openai/openai-openapi
@@ -10,16 +10,28 @@ Anthropic, con su propio adaptador, en ``providers.anthropic``. Consultados el 2
 Y el 2026-12-29, junto a cada uno: Azure OpenAI, Mistral, DeepSeek, Hugging Face, vLLM y LM Studio.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
 from core.net import Request
 from core.secret import Secret
 from protocol.reading import Malformed, as_list, as_object, as_text, loads
-from providers import anthropic
+from providers import anthropic, gemini
 from providers.adapter import Adapter
 from providers.chat_completions import Dialect
 from providers.compatible import Compatible, headers
+
+
+def read_openai_models(body: bytes) -> frozenset[str] | None:
+    """Los identificadores, o ``None`` si la respuesta no es una lista de modelos."""
+    try:
+        answer = as_object(loads(body, "models"), "models")
+        if "data" not in answer:
+            return None
+        models = as_list(answer["data"], "data")  # Ollama vacío responde ``null``
+        return frozenset(as_text(as_object(model, "data").get("id"), "id") for model in models)
+    except Malformed:
+        return None
 
 
 @dataclass(frozen=True)
@@ -33,6 +45,9 @@ class Profile:
     # Para listar sus modelos: lo que pide además de la credencial, y de cuántos en cuántos.
     models_headers: Mapping[str, str] = field(default_factory=dict)
     models_query: str = ""
+    credential_headers: Callable[[Secret[str] | None], dict[str, str | Secret[str]]] = headers
+    models_reader: Callable[[bytes], frozenset[str] | None] = read_openai_models
+    model_prefix: str = ""
     # ``False`` si lo que se pide no sale en esa lista, y no se puede comprobar.
     lists_what_is_asked: bool = True
     # Lo que va tras él en el nombre del modelo elige quién lo ejecuta, y la lista no lo lleva.
@@ -118,6 +133,15 @@ PROFILES: Mapping[str, Profile] = {
     ),
     "vllm": Profile(Compatible(VLLM)),
     "lmstudio": Profile(Compatible(LM_STUDIO)),
+    "gemini": Profile(
+        gemini.GenerateContent(),
+        "https://generativelanguage.googleapis.com/v1beta",
+        needs_credential=True,
+        credential_headers=gemini.headers,
+        models_reader=gemini.read_models,
+        models_query="?pageSize=1000",
+        model_prefix="models/",
+    ),
     "anthropic": Profile(
         anthropic.Messages(),
         "https://api.anthropic.com/v1",
@@ -130,26 +154,16 @@ PROFILES: Mapping[str, Profile] = {
 
 def list_models(profile: Profile, base_url: str, credential: Secret[str] | None) -> Request:
     """No genera nada, así que no se cobra."""
-    sent = {**headers(credential), **profile.models_headers}
+    sent = {**profile.credential_headers(credential), **profile.models_headers}
     return Request("GET", f"{base_url}/models{profile.models_query}", sent)
-
-
-def read_models(body: bytes) -> frozenset[str] | None:
-    """Los identificadores, o ``None`` si la respuesta no es una lista de modelos."""
-    try:
-        answer = as_object(loads(body, "models"), "models")
-        if "data" not in answer:
-            return None
-        models = as_list(answer["data"], "data")  # Ollama vacío responde ``null``
-        return frozenset(as_text(as_object(model, "data").get("id"), "id") for model in models)
-    except Malformed:
-        return None
 
 
 def is_listed(kind: str, model: str, models: Collection[str]) -> bool:
     """Si el modelo está en la lista de su proveedor, que puede nombrarlo con etiqueta."""
     profile = PROFILES.get(kind)
     tag = profile.default_tag if profile else None
+    if profile and profile.model_prefix:
+        model = model.removeprefix(profile.model_prefix)
     if profile and profile.routing_separator:
         model = model.split(profile.routing_separator, 1)[0]
     return model in models or (tag is not None and f"{model}:{tag}" in models)
