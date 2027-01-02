@@ -133,6 +133,30 @@ uv run kronllm serve                            # atiende en http://127.0.0.1:80
 
 La copia, con `uv run kronllm backup ruta/copia.sqlite3`; `master.key` está en la carpeta de datos.
 
+### Validación en escritorio (pendiente)
+
+Para comprobar Docker Compose en un **Windows o macOS real** con Docker Desktop y contenedores Linux, usa el repositorio clonado, uv y Ollama en el equipo. Debe estar ejecutándose con la nube desactivada ([modo local de Ollama](https://docs.ollama.com/faq), `OLLAMA_NO_CLOUD=1` antes de iniciarlo) y un modelo ya descargado; elige el nombre exacto de `ollama list`. El puerto 8070 debe estar libre. Esta prueba crea y borra solo su propio proyecto y volumen de Compose, sin usar tu instalación ni una credencial externa.
+
+En PowerShell:
+
+```powershell
+uv run python deploy/build_image.py
+$env:KRONLLM_TEST_IMAGE = "kronllm:$(uv version --short)"
+$env:KRONLLM_TEST_OLLAMA_MODEL = "llama3.2:latest" # sustituye por tu modelo local ya instalado
+uv run pytest tests/test_compose.py -k desktop -s
+```
+
+En macOS:
+
+```bash
+uv run python deploy/build_image.py
+export KRONLLM_TEST_IMAGE="kronllm:$(uv version --short)"
+export KRONLLM_TEST_OLLAMA_MODEL="llama3.2:latest" # sustituye por tu modelo local ya instalado
+uv run pytest tests/test_compose.py -k desktop -s
+```
+
+Conserva la línea de resultados (SO, arquitectura, imagen, arranque desde volumen vacío y tiempo de respuesta real). No se cuentan las pruebas simuladas ni las omitidas como resultado de escritorio. La prueba no descarga el modelo, no imprime claves ni respuestas, y no publica una imagen. `T1-11` sigue abierta hasta obtener la evidencia de los dos sistemas.
+
 ## 2. Preparar el proyecto
 
 El objetivo: **una sola dirección, una clave y un nombre de modelo, leídos del entorno.** Sirve hoy y no ata el proyecto a KronLLM.
